@@ -1,0 +1,16 @@
+[package]
+name = "kuh-tools"
+description = "KUH (کوه) tools: web search, page reading, file extraction, image and audio helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
+flate2 = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }

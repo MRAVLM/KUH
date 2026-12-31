@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 140" width="240" height="140" role="img" aria-label="KUH mountain logo">
+  <g fill="none" stroke="#111111" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+    <!-- main ridge -->
+    <path d="M22 118 L120 26 L218 118"/>
+    <!-- snow line / upper ridge -->
+    <path d="M78 62 L96 72 L112 58 L128 70 L144 61 L162 62" stroke-width="2.2" opacity="0.55"/>
+    <!-- left face folds -->
+    <path d="M49 92 L88 66 L74 88 L64 108" opacity="0.85"/>
+    <path d="M96 78 L84 98 L96 118" opacity="0.7"/>
+    <!-- right face folds -->
+    <path d="M190 92 L152 66 L166 88 L176 108" opacity="0.85"/>
+    <path d="M144 78 L156 98 L144 118" opacity="0.7"/>
+    <!-- center couloir -->
+    <path d="M120 62 L114 86 L121 104 L118 118" stroke-width="2.6"/>
+    <!-- base strokes -->
+    <path d="M34 118 L58 118" opacity="0.5"/>
+    <path d="M182 118 L206 118" opacity="0.5"/>
+    <path d="M106 118 L134 118" opacity="0.35"/>
+  </g>
+</svg>

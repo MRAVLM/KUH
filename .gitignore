@@ -1,0 +1,22 @@
+# Rust build output
+/target/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+train/.venv/
+
+# Generated corpus (recreate with train/make_seed.py)
+/data/*.jsonl
+
+# Local tools / large model files not shipped in git
+*.gguf
+*.ggml
+models/ggml-*.bin
+models/whisper*.bin
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

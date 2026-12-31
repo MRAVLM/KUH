@@ -1,0 +1,14 @@
+[package]
+name = "kuh-server"
+description = "KUH (کوه) local AI server: agent loop, OpenAI-compatible API and web UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+kuh-core = { path = "../kuh-core" }
+kuh-tools = { path = "../kuh-tools" }
+serde.workspace = true
+serde_json.workspace = true

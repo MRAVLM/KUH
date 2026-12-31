@@ -1,0 +1,18 @@
+[package]
+name = "kuh-cli"
+description = "KUH (کوه) command line: chat, serve, generate, quantize, tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "kuh"
+path = "src/main.rs"
+
+[dependencies]
+kuh-core = { path = "../kuh-core" }
+kuh-tools = { path = "../kuh-tools" }
+kuh-server = { path = "../kuh-server" }
+serde_json.workspace = true
