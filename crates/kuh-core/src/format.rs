@@ -78,6 +78,49 @@ pub fn read_header(path: &Path) -> Result<Header, String> {
     Ok(Header { config, tokenizer, tensors })
 }
 
+/// Read only the JSON header from an in-memory buffer.
+pub fn read_header_bytes(data: &[u8]) -> Result<Header, String> {
+    if data.len() < 8 || &data[0..4] != MAGIC {
+        return Err("not a KUH model (bad magic)".into());
+    }
+    let hlen = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
+    if data.len() < 8 + hlen {
+        return Err("truncated KUH header".into());
+    }
+    if hlen > 64 * 1024 * 1024 {
+        return Err("KUH header too large".into());
+    }
+    let hb = &data[8..8 + hlen];
+    let header: Value = serde_json::from_slice(hb).map_err(|e| format!("bad KUH header JSON: {e}"))?;
+    let config: Config = serde_json::from_value(header["config"].clone())
+        .map_err(|e| format!("bad config: {e}"))?;
+    let tokenizer = Tokenizer::from_json(&header["tokenizer"])?;
+    let data_start = (8 + hlen) as u64;
+    let list = header["tensors"].as_array().ok_or("missing tensor table")?;
+    let mut tensors = Vec::with_capacity(list.len());
+    for t in list {
+        let name = t["name"].as_str().ok_or("tensor without name")?.to_string();
+        let shape: Vec<usize> = t["shape"]
+            .as_array()
+            .ok_or("tensor without shape")?
+            .iter()
+            .map(|x| x.as_u64().unwrap_or(0) as usize)
+            .collect();
+        let dtype = DType::parse(t["dtype"].as_str().unwrap_or(""))
+            .ok_or_else(|| format!("tensor {name}: unknown dtype"))?;
+        let rel = t["offset"].as_u64().unwrap_or(0);
+        let nbytes = t["nbytes"].as_u64().unwrap_or(0) as usize;
+        tensors.push(TensorMeta {
+            name,
+            shape,
+            dtype,
+            offset: data_start + rel,
+            nbytes,
+        });
+    }
+    Ok(Header { config, tokenizer, tensors })
+}
+
 pub fn load(path: &Path) -> Result<ModelFile, String> {
     let bytes = fs::read(path).map_err(|e| format!("read {}: {}", path.display(), e))?;
     if bytes.len() < 8 || &bytes[0..4] != MAGIC {

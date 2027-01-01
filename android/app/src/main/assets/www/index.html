@@ -1,141 +1,104 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fa" dir="rtl">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KUH — بنچمارک و اپ موبایل</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>KUH — چت با مدل</title>
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;600;800&display=swap" rel="stylesheet">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0b0f1a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <style>
-  :root {
-    --glass: rgba(255,255,255,0.08);
-    --glass-border: rgba(255,255,255,0.16);
-    --text: #f2f6ff;
-    --muted: #b9c4dd;
-    --accent1: #7c6cff;
-    --accent2: #4cc9f0;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: 'Vazirmatn', system-ui, sans-serif;
-    background: #0b0f1a;
-    color: var(--text);
-    min-height: 100vh;
-    overflow-x: hidden;
-  }
-  .bg-blob {
-    position: fixed;
-    border-radius: 50%;
-    filter: blur(90px);
-    opacity: 0.55;
-    z-index: 0;
-    animation: float 14s ease-in-out infinite alternate;
-  }
-  .blob1 { width: 420px; height: 420px; background: var(--accent1); top: -120px; right: -100px; }
-  .blob2 { width: 360px; height: 360px; background: var(--accent2); bottom: -120px; left: -100px; animation-delay: -6s; }
-  .blob3 { width: 260px; height: 260px; background: #ff6ec7; top: 45%; left: 55%; animation-delay: -3s; }
-  @keyframes float {
-    0%   { transform: translate(0, 0) scale(1); }
-    100% { transform: translate(40px, -30px) scale(1.15); }
-  }
-  .wrap {
-    position: relative;
-    z-index: 1;
-    max-width: 480px;
-    margin: 0 auto;
-    padding: 24px 16px 48px;
-  }
-  header { text-align: center; padding: 28px 12px 20px; }
-  h1 { font-size: 2rem; font-weight: 800; }
-  .sub { color: var(--muted); margin-top: 6px; font-size: 0.9rem; }
-  .glass {
-    background: var(--glass);
-    border: 1px solid var(--glass-border);
-    border-radius: 24px;
-    padding: 18px;
-    backdrop-filter: blur(22px);
-    -webkit-backdrop-filter: blur(22px);
-    box-shadow: 0 8px 32px rgba(0,0,0,0.45);
-    margin-bottom: 16px;
-  }
-  .grid { display: grid; gap: 10px; }
-  .row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 10px 4px;
-    border-bottom: 1px solid rgba(255,255,255,0.08);
-  }
-  .row:last-child { border-bottom: none; }
-  .k { color: var(--muted); }
-  .v { font-weight: 600; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { padding: 8px 4px; text-align: left; font-size: 0.85rem; }
-  th { color: var(--muted); font-weight: 400; }
-  .badge {
-    display: inline-block;
-    padding: 2px 10px;
-    border-radius: 999px;
-    background: linear-gradient(90deg, var(--accent1), var(--accent2));
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-  .foot { text-align: center; color: var(--muted); font-size: 0.75rem; margin-top: 28px; }
-  @media (min-width: 520px) {
-    .wrap { max-width: 560px; }
-  }
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Vazirmatn',sans-serif;background:#0b0f1a;color:#e8ecf4;min-height:100vh;display:flex;flex-direction:column}
+.blob{position:fixed;border-radius:50%;filter:blur(60px);opacity:.35;z-index:0}
+.b1{width:300px;height:300px;background:#7c3aed;top:-80px;right:-80px}
+.b2{width:260px;height:260px;background:#2563eb;bottom:-60px;left:-60px}
+.glass{background:rgba(255,255,255,.06);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.12);border-radius:16px}
+header{position:relative;z-index:2;padding:14px 16px;display:flex;align-items:center;justify-content:space-between}
+header h1{font-size:18px;font-weight:800}
+.status{font-size:12px;opacity:.7}
+main{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;padding:0 12px 12px;gap:10px;overflow:hidden}
+#chat{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:4px}
+.msg{max-width:88%;padding:10px 14px;border-radius:14px;line-height:1.6;font-size:14px;white-space:pre-wrap;word-break:break-word}
+.user{align-self:flex-end;background:rgba(124,58,237,.35);border:1px solid rgba(124,58,237,.4)}
+.bot{align-self:flex-start;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
+.typing{opacity:.6;font-style:italic}
+footer{position:relative;z-index:2;padding:10px 12px;display:flex;gap:8px;align-items:center}
+footer input{flex:1;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e8ecf4;font-family:inherit;font-size:14px}
+footer button{padding:12px 18px;border-radius:12px;border:none;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;font-family:inherit;font-weight:600;cursor:pointer}
+footer button:disabled{opacity:.5;cursor:not-allowed}
+#progress{font-size:12px;opacity:.7;text-align:center;padding:8px}
 </style>
 </head>
 <body>
-<div class="bg-blob blob1"></div>
-<div class="bg-blob blob2"></div>
-<div class="bg-blob blob3"></div>
-<div class="wrap">
-  <header>
-    <h1>KUH (کوه)</h1>
-    <div class="sub">بنچمارک و اپ موبایل — liquid glass</div>
-  </header>
-
-  <div class="glass">
-    <div class="k">حجم مدل‌ها (مگابایت)</div>
-    <div class="grid">
-      <div class="row"><span class="k">kuh-tiny.kuh</span><span class="v">8.97</span></div>
-      <div class="row"><span class="k">kuh-tiny-q8_0.kuh</span><span class="v">2.58</span></div>
-      <div class="row"><span class="k">kuh-tiny-q4_0.kuh</span><span class="v">1.46</span></div>
-      <div class="row"><span class="k">kuh-tiny-mixed.q8_0.kuh</span><span class="v">3.87 (embed/lm_head f32)</span></div>
-    </div>
-  </div>
-
-  <div class="glass">
-    <div class="k">سرعت و حافظه (۶۴ توکن، میانگین توکن/ثانیه، VmHWM)</div>
-    <table>
-      <tr><th>مدل</th><th>avg tok/s</th><th>حافظه</th></tr>
-      <tr><td>F32</td><td>835.42</td><td>17.8 MB</td></tr>
-      <tr><td>q8_0</td><td>808.19</td><td>11.9 MB</td></tr>
-      <tr><td>q4_0</td><td>800.17</td><td>10.5 MB</td></tr>
-    </table>
-  </div>
-
-  <div class="glass">
-    <div class="k">دقت (آزمون ۶۰ پرسش کوتاه)</div>
-    <div class="row"><span class="k">kuh-tiny.kuh</span><span class="v">38/60 (63%)</span></div>
-    <div class="row"><span class="k">kuh-tiny-mixed.q8_0.kuh</span><span class="v">39/60 (65%)</span></div>
-    <div class="row"><span class="k">پایگاه دانش</span><span class="v">1057/1076 سند درست (98%)</span></div>
-  </div>
-
-  <div class="glass">
-    <div class="k">نوآوری</div>
-    <div class="row"><span class="k">--dtype per</span><span class="v badge">نیازمند</span></div>
-    <div class="row"><span class="k">تقسیم بودجهٔ کوانتیزاسیون به قطعه‌ها (LookAtMyQuant/KQuant)</span><span class="v">فعال</span></div>
-    <div class="row"><span class="k">بدون GPU در این محیط</span><span class="v">نامحدود</span></div>
-  </div>
-
-  <div class="foot">KUH (کوه) — مقادیر از اجرای واقعی</div>
-</div>
-<script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});}</script>
+<div class="blob b1"></div>
+<div class="blob b2"></div>
+<header>
+  <h1>KUH (کوه)</h1>
+  <span class="status" id="status">در حال بارگذاری…</span>
+</header>
+<div id="progress"></div>
+<main>
+  <div id="chat"></div>
+</main>
+<footer>
+  <input id="inp" type="text" placeholder="پیام خود را بنویسید…" autocomplete="off" disabled>
+  <button id="send" disabled>ارسال</button>
+</footer>
+<script type="module">
+import init, { load_model, is_loaded, generate } from './wasm/kuh_wasm.js';
+const chat=document.getElementById('chat');
+const inp=document.getElementById('inp');
+const send=document.getElementById('send');
+const status=document.getElementById('status');
+const progress=document.getElementById('progress');
+function addMsg(text,cls){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;}
+async function boot(){
+  try{
+    progress.textContent='بارگذاری موتور WASM…';
+    await init();
+    progress.textContent='بارگذاری مدل (q4_0)…';
+    const r=await fetch('model.kuh');
+    if(!r.ok) throw new Error('model fetch failed');
+    const buf=await r.arrayBuffer();
+    const bytes=new Uint8Array(buf);
+    progress.textContent='بارگذاری وزن‌ها…';
+    await load_model(bytes);
+    if(!is_loaded()){throw new Error('model not loaded');}
+    status.textContent='آماده';
+    progress.textContent='';
+    inp.disabled=false;send.disabled=false;
+    addMsg('سلام! من کوه هستم. چطور می‌توانم کمک کنم؟','bot');
+  }catch(e){
+    status.textContent='خطا';
+    progress.textContent='خطا: '+e;
+    console.error(e);
+  }
+}
+send.addEventListener('click',async()=>{
+  const text=inp.value.trim();
+  if(!text) return;
+  inp.value='';
+  addMsg(text,'user');
+  const placeholder=addMsg('…','bot typing');
+  send.disabled=true;inp.disabled=true;
+  try{
+    const out=generate(text,128);
+    placeholder.textContent=out||'(بدون پاسخ)';
+    placeholder.classList.remove('typing');
+  }catch(e){
+    placeholder.textContent='خطا: '+e;
+  }finally{
+    send.disabled=false;inp.disabled=false;
+    inp.focus();
+  }
+});
+inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send.click();}});
+boot();
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});}
+</script>
 </body>
 </html>
+EOF
+echo done

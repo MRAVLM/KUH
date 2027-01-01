@@ -6,7 +6,10 @@ use crate::tensor::{quantize_vec_for_cache, DType, Tensor};
 use crate::tokenizer::{self, Tokenizer};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+#[cfg(feature = "disk")]
 use std::fs::File;
+#[cfg(feature = "disk")]
+#[cfg(feature = "disk")]
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -147,6 +150,7 @@ impl Default for MemOpts {
     }
 }
 
+#[cfg(feature = "disk")]
 struct DiskStore {
     file: File,
     meta: HashMap<String, TensorMeta>,
@@ -157,6 +161,10 @@ struct DiskStore {
     bytes: u64,
 }
 
+#[cfg(not(feature = "disk"))]
+struct DiskStore {}
+
+#[cfg(feature = "disk")]
 impl DiskStore {
     fn read(&mut self, name: &str) -> Result<Arc<Tensor>, String> {
         if self.cap > 0 {
@@ -198,6 +206,7 @@ pub struct Model {
     pub cfg: Config,
     pub tok: Tokenizer,
     w: HashMap<String, Arc<Tensor>>,
+    #[cfg(feature = "disk")]
     disk: Option<DiskStore>,
     mem: MemOpts,
     attn_norms: Vec<Vec<f32>>,
@@ -279,6 +288,7 @@ impl Model {
         Model::load_opts(path, &MemOpts::default())
     }
 
+    #[cfg(feature = "disk")]
     /// Load a model. With `opts.low_ram`, expert tensors stay in the `.kuh`
     /// file and are read on demand; the other tensors stay in RAM.
     pub fn load_opts(path: &Path, opts: &MemOpts) -> Result<Model, String> {
@@ -323,6 +333,34 @@ impl Model {
         Ok(m)
     }
 
+    pub fn load_bytes(data: &[u8]) -> Result<Model, String> {
+        Model::load_bytes_opts(data, &MemOpts::default())
+    }
+
+    pub fn load_bytes_opts(data: &[u8], opts: &MemOpts) -> Result<Model, String> {
+        let t0 = Instant::now();
+        let hdr = format::read_header_bytes(data)?;
+        let len = data.len() as u64;
+        let mut w: HashMap<String, Arc<Tensor>> = HashMap::new();
+        for m in hdr.tensors {
+            let off = m.offset as usize;
+            if off + m.nbytes > data.len() {
+                return Err(format!("tensor {}: data out of range", m.name));
+            }
+            let buf = data[off..off + m.nbytes].to_vec();
+            w.insert(m.name, Arc::new(Tensor { shape: m.shape, dtype: m.dtype, data: buf }));
+        }
+        let mut m = Model::from_store(hdr.config, hdr.tokenizer, w, None, opts.clone())?;
+        m.file_bytes = len;
+        m.load_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        Ok(m)
+    }
+
+    #[cfg(not(feature = "disk"))]
+    pub fn load_opts(_path: &std::path::Path, _opts: &MemOpts) -> Result<Model, String> {
+        Err("disk feature disabled; use load_bytes".into())
+    }
+
     pub fn from_parts(
         cfg: Config,
         tok: Tokenizer,
@@ -341,7 +379,10 @@ impl Model {
     ) -> Result<Model, String> {
         for n in required_names(&cfg) {
             let in_mem = w.contains_key(&n);
+            #[cfg(feature = "disk")]
             let on_disk = disk.as_ref().map(|d| d.meta.contains_key(&n)).unwrap_or(false);
+            #[cfg(not(feature = "disk"))]
+            let on_disk = false;
             if !in_mem && !on_disk {
                 return Err(format!("model is missing tensor `{n}`"));
             }
@@ -369,13 +410,17 @@ impl Model {
                 vs: vec![0.0; cfg.max_seq],
             });
         }
+        #[cfg(feature = "disk")]
         let disk_params: u64 = disk
             .as_ref()
             .map(|d| d.meta.values().map(|m| m.shape.iter().product::<usize>() as u64).sum())
             .unwrap_or(0);
+        #[cfg(not(feature = "disk"))]
+        let disk_params: u64 = 0;
         let total_params = w.values().map(|t| t.numel() as u64).sum::<u64>() + disk_params;
         let mut quantized_tensors = w.values().filter(|t| t.dtype != DType::F32).count();
         let mut f32_tensors = w.values().filter(|t| t.dtype == DType::F32).count();
+        #[cfg(feature = "disk")]
         if let Some(d) = &disk {
             quantized_tensors += d.meta.values().filter(|m| m.dtype != DType::F32).count();
             f32_tensors += d.meta.values().filter(|m| m.dtype == DType::F32).count();
@@ -384,6 +429,7 @@ impl Model {
             cfg,
             tok,
             w,
+            #[cfg(feature = "disk")]
             disk,
             mem,
             attn_norms,
@@ -421,10 +467,13 @@ impl Model {
         if let Some(t) = self.w.get(name) {
             return t.clone();
         }
-        match self.disk.as_mut().and_then(|d| d.read(name).ok()) {
-            Some(t) => t,
-            None => panic!("model is missing tensor `{name}`"),
+        #[cfg(feature = "disk")]
+        {
+            if let Some(t) = self.disk.as_mut().and_then(|d| d.read(name).ok()) {
+                return t;
+            }
         }
+        panic!("model is missing tensor `{name}`")
     }
 
     pub fn reset(&mut self) {
@@ -451,8 +500,14 @@ impl Model {
             offload: self.mem.low_ram,
             hot_experts: self.mem.hot_experts,
             cache_tensors: self.mem.cache_tensors,
+            #[cfg(feature = "disk")]
             disk_reads: self.disk.as_ref().map(|d| d.reads).unwrap_or(0),
+            #[cfg(not(feature = "disk"))]
+            disk_reads: 0,
+            #[cfg(feature = "disk")]
             disk_bytes: self.disk.as_ref().map(|d| d.bytes).unwrap_or(0),
+            #[cfg(not(feature = "disk"))]
+            disk_bytes: 0,
         }
     }
 
@@ -765,6 +820,7 @@ pub fn format_chat(tok: &Tokenizer, messages: &[(String, String)]) -> Vec<u32> {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "disk")]
     #[test]
     fn offload_modes_match_full() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

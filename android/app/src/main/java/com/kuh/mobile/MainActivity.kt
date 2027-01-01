@@ -11,9 +11,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val wv = WebView(this)
         setContentView(wv)
-        wv.settings.javaScriptEnabled = true
-        wv.settings.domStorageEnabled = true
-        wv.settings.allowFileAccess = true
+        val s = wv.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.allowFileAccess = true
+        s.allowContentAccess = true
+        s.allowFileAccessFromFileURLs = true
+        s.allowUniversalAccessFromFileURLs = true
+        s.cacheMode = WebSettings.LOAD_DEFAULT
         wv.webViewClient = WebViewClient()
         wv.loadUrl("file:///android_asset/www/index.html")
     }

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/kuh-core", "crates/kuh-tools", "crates/kuh-server", "crates/kuh-cli"]
+members = ["crates/kuh-core", "crates/kuh-tools", "crates/kuh-server", "crates/kuh-cli", "crates/kuh-wasm"]
 resolver = "2"
 
 [workspace.package]
