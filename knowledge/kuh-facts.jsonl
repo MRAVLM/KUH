@@ -1030,7 +1030,7 @@
 {"id": "f514-fa", "title": "آسیا", "lang": "fa", "text": "چین بیشترین جمعیت آسیا را دارد.", "source": "kuh-curated"}
 {"id": "f515-en", "title": "World", "lang": "en", "text": "Asia is the largest continent.", "source": "kuh-curated"}
 {"id": "f515-fa", "title": "جهان", "lang": "fa", "text": "آسیا بزرگ‌ترین قاره است.", "source": "kuh-curated"}
-{"id": "f516-en", "title": "Europe", "lang": "en", "text": "Asia has the largest land area.", "source": "kuh-curated"}
+{"id": "f516-en", "title": "Largest continent", "lang": "en", "text": "Asia has the largest land area.", "source": "kuh-curated"}
 {"id": "f516-fa", "title": "اروپا", "lang": "fa", "text": "آسیا بزرگ‌ترین مساحت زیست‌محیطی را دارد.", "source": "kuh-curated"}
 {"id": "f517-en", "title": "Africa", "lang": "en", "text": "Algeria is the largest country in Africa by area.", "source": "kuh-curated"}
 {"id": "f517-fa", "title": "آفریقا", "lang": "fa", "text": "الجزایر بزرگ‌ترین کشور آفریقا از نظر مساحت است.", "source": "kuh-curated"}
@@ -1074,3 +1074,5 @@
 {"id": "f536-fa", "title": "اپرا", "lang": "fa", "text": "اپرا نمایشی است که با موسیقی روی صحنه اجرا می‌شود.", "source": "kuh-curated"}
 {"id": "f537-en", "title": "Biography", "lang": "en", "text": "A biography is the story of a person's life written by another.", "source": "kuh-curated"}
 {"id": "f537-fa", "title": "زندگینامه", "lang": "fa", "text": "زندگینامه داستان زندگی یک شخص است که توسط دیگری نوشته می‌شود.", "source": "kuh-curated"}
+{"id": "f999-en", "title": "Europe", "lang": "en", "text": "Europe is a continent in the Northern Hemisphere and Western Hemisphere.", "source": "kuh-curated"}
+{"id": "f999-fa", "title": "اروپا", "lang": "fa", "text": "اروپا قاره‌ای در نیمکرهٔ شمالی و غربی است.", "source": "kuh-curated"}

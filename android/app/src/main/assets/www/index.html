@@ -30,13 +30,19 @@ main{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;paddi
 .bot{align-self:flex-start;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
 .typing{opacity:.6;font-style:italic}
 .err{align-self:center;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.4);color:#fecaca}
+.imgcard{align-self:flex-end;max-width:88%;padding:6px;border-radius:14px;background:rgba(124,58,237,.2);border:1px solid rgba(124,58,237,.4)}
+.imgcard img{max-width:220px;max-height:220px;border-radius:10px;display:block}
+.imgmeta{font-size:11px;opacity:.7;margin-top:4px}
 @keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-footer{position:relative;z-index:2;padding:10px 12px;display:flex;gap:8px;align-items:center;border-top:1px solid rgba(255,255,255,.08)}
-footer input{flex:1;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e8ecf4;font-family:inherit;font-size:14px;outline:none}
+footer{position:relative;z-index:2;padding:10px 12px;display:flex;gap:6px;align-items:center;border-top:1px solid rgba(255,255,255,.08);flex-wrap:wrap}
+footer input{flex:1;min-width:120px;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e8ecf4;font-family:inherit;font-size:14px;outline:none}
 footer input:focus{border-color:rgba(124,58,237,.6)}
-footer button{padding:12px 18px;border-radius:12px;border:none;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;font-family:inherit;font-weight:600;cursor:pointer;transition:opacity .15s}
+footer button{padding:10px 12px;border-radius:12px;border:none;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;font-family:inherit;font-weight:600;cursor:pointer;transition:opacity .15s;font-size:16px}
 footer button:disabled{opacity:.5;cursor:not-allowed}
+footer button.ghost{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2)}
+footer button.active{background:linear-gradient(135deg,#22c55e,#16a34a)}
 .retry{background:rgba(255,255,255,.1);color:#e8ecf4;border:1px solid rgba(255,255,255,.2)}
+.tools{display:flex;gap:6px}
 </style>
 </head>
 <body>
@@ -66,11 +72,18 @@ footer button:disabled{opacity:.5;cursor:not-allowed}
   <div id="chat"></div>
 </main>
 <footer>
+  <div class="tools">
+    <button id="mic" class="ghost" title="ورودی صوتی" aria-label="mic">🎤</button>
+    <button id="imgbtn" class="ghost" title="افزودن تصویر" aria-label="image">🖼️</button>
+    <button id="spk" class="ghost" title="پخش صوتی پاسخ" aria-label="speak">🔇</button>
+  </div>
   <input id="inp" type="text" placeholder="پیام خود را بنویسید…" autocomplete="off" disabled>
   <button id="send" disabled>ارسال</button>
+  <input id="fileinp" type="file" accept="image/*" style="display:none">
 </footer>
 <script type="module">
 import init, { load_model, is_loaded, generate } from './wasm/kuh_wasm.js';
+import { loadKnowledge, KnowledgeBase } from './knowledge.js';
 const chat=document.getElementById('chat');
 const inp=document.getElementById('inp');
 const send=document.getElementById('send');
@@ -85,12 +98,37 @@ const CANNED=[
   {k:['ممنون','thanks','thank you','مرسی'],v:'خواهش می‌کنم.'},
   {k:['خداحافظ','bye','goodbye','بای'],v:'خداحافظ! مراقب خودت باش.'},
   {k:['تو کی هستی','who are you','شما کی هستید'],v:'من کوه هستم، یک هوش مصنوعی کوچک و لوکال که روی دستگاه شما اجرا می‌شود.'},
-  {k:['چه کارهایی می‌توانی','what can you do','کمک'],v:'می‌توانم گفتگو کنم، به پرسش‌های ساده پاسخ دهم و آفلاین کار کنم.'},
+  {k:['چه کارهایی می‌توانی','what can you do','کمک'],v:'می‌توانم گفتگو کنم، به پرسش‌های دانشی پاسخ دهم، محاسبه کنم و آفلاین کار کنم.'},
   {k:['آفلاین','offline'],v:'بله. کوه کاملاً روی دستگاه شما اجرا می‌شود و به اینترنت نیاز ندارد.'},
 ];
 function canned(text){const t=text.toLowerCase();for(const c of CANNED){if(c.k.some(k=>t.includes(k.toLowerCase())))return c.v;}return null;}
-function clean(out){if(!out)return null;const s=out.trim();if(!s||s.includes('\uFFFD'))return null;if(s.length<2)return null;return s;}
+function calc(text){
+  const s=text.trim();
+  if(!/^[0-9+\-*/().\s^%]+$/.test(s)) return null;
+  if(!/[0-9]/.test(s)) return null;
+  if(!/[+\-*/^%]/.test(s)) return null;
+  try{
+    const expr=s.replace(/\^/g,'**');
+    // eslint-disable-next-line no-new-func
+    const r=new Function('return ('+expr+')')();
+    if (typeof r!=='number' || !isFinite(r)) return null;
+    const out = (Math.abs(r-Math.round(r))<1e-9)? String(Math.round(r)) : r.toFixed(6).replace(/\.?0+$/,'');
+    return out;
+  }catch(e){return null;}
+}
+function clean(out){
+  if(!out) return null;
+  const s=out.trim();
+  if(!s) return null;
+  if(s.includes('\uFFFD')) return null;
+  if(s.length<2) return null;
+  for (const ch of s){
+    if (!/[0-9A-Za-z\u0600-\u06FF\s.,!?،؛:()\-+%'"«»]/.test(ch)) return null;
+  }
+  return s;
+}
 let modelReady=false;
+let kb=null;
 async function fetchModel(){
   const candidates=['./model.kuh','model.kuh','/assets/www/model.kuh','/mobile/model.kuh'];
   let lastErr=null;
@@ -103,16 +141,12 @@ async function fetchModel(){
       lastErr=new Error('model too small');
     }catch(e){lastErr=e;}
   }
-  // XHR fallback for environments where fetch is blocked (e.g. some WebViews)
   for(const url of candidates){
     try{
       const buf=await new Promise((resolve,reject)=>{
-        const x=new XMLHttpRequest();
-        x.open('GET',url,true);
-        x.responseType='arraybuffer';
+        const x=new XMLHttpRequest();x.open('GET',url,true);x.responseType='arraybuffer';
         x.onload=()=>{ if(x.status===0||x.status===200) resolve(x.response); else reject(new Error('xhr '+x.status)); };
-        x.onerror=()=>reject(new Error('xhr error'));
-        x.send();
+        x.onerror=()=>reject(new Error('xhr error'));x.send();
       });
       if(buf && buf.byteLength>100000) return new Uint8Array(buf);
     }catch(e){lastErr=e;}
@@ -123,6 +157,8 @@ async function boot(){
   let retries=0;
   while(retries<3){
     try{
+      progress.textContent='بارگذاری پایگاه دانش…';
+      kb=await loadKnowledge(['./knowledge/kuh-facts.jsonl','knowledge/kuh-facts.jsonl','/assets/www/knowledge/kuh-facts.jsonl']);
       progress.textContent='بارگذاری موتور WASM…';
       await init();
       progress.textContent='بارگذاری مدل (q4_0)…';
@@ -134,7 +170,7 @@ async function boot(){
       status.textContent='آماده';
       progress.textContent='';
       inp.disabled=false;send.disabled=false;
-      info.textContent='q4_0 · آفلاین';
+      info.textContent='q4_0 · '+kb.entries.length+' سند · آفلاین';
       setTimeout(()=>inp.focus(),50);
       addMsg('سلام! من کوه هستم. چطور می‌توانم کمک کنم؟','bot');
       return;
@@ -153,6 +189,95 @@ async function boot(){
     }
   }
 }
+// Voice
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let recog=null, listening=false;
+const micBtn=document.getElementById('mic');
+if(SR){
+  recog=new SR();
+  recog.lang='fa-IR';
+  recog.interimResults=true;
+  recog.onresult=(e)=>{
+    let t='';
+    for(let i=0;i<e.results.length;i++) t+=e.results[i][0].transcript;
+    inp.value=t;
+  };
+  recog.onend=()=>{listening=false;micBtn.classList.remove('active');};
+  micBtn.onclick=()=>{
+    if(listening){recog.stop();return;}
+    try{recog.start();listening=true;micBtn.classList.add('active');}catch(e){console.error(e);}
+  };
+}else{ micBtn.disabled=true; micBtn.title='پشتیبانی نمی‌شود'; }
+// Speaker
+let speakOn=false;
+const spkBtn=document.getElementById('spk');
+spkBtn.onclick=()=>{
+  speakOn=!speakOn;
+  spkBtn.textContent=speakOn?'🔊':'🔇';
+  spkBtn.classList.toggle('active',speakOn);
+  if(!speakOn && window.speechSynthesis) window.speechSynthesis.cancel();
+};
+function speak(text){
+  if(!speakOn || !window.speechSynthesis) return;
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang=/[A-Za-z]/.test(text)&&!/[؀-ۿ]/.test(text)?'en-US':'fa-IR';
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(u);
+}
+// Image
+const imgBtn=document.getElementById('imgbtn');
+const fileinp=document.getElementById('fileinp');
+imgBtn.onclick=()=>fileinp.click();
+fileinp.onchange=async()=>{
+  const f=fileinp.files&&fileinp.files[0];
+  if(!f) return;
+  fileinp.value='';
+  const url=URL.createObjectURL(f);
+  const card=document.createElement('div');
+  card.className='imgcard';
+  const im=document.createElement('img');
+  im.src=url;
+  card.appendChild(im);
+  const meta=document.createElement('div');
+  meta.className='imgmeta';
+  const i=new Image();
+  i.onload=()=>{
+    // Basic client-side image processing: downscale + average color.
+    const maxw=160;
+    const scale=Math.min(1,maxw/i.naturalWidth);
+    const cw=Math.max(1,Math.round(i.naturalWidth*scale));
+    const ch=Math.max(1,Math.round(i.naturalHeight*scale));
+    const cv=document.createElement('canvas');
+    cv.width=cw;cv.height=ch;
+    const cx=cv.getContext('2d');
+    cx.drawImage(i,0,0,cw,ch);
+    const data=cx.getImageData(0,0,cw,ch).data;
+    let r=0,g=0,b=0,n=data.length/4;
+    for(let p=0;p<data.length;p+=4){r+=data[p];g+=data[p+1];b+=data[p+2];}
+    r=Math.round(r/n);g=Math.round(g/n);b=Math.round(b/n);
+    const hex='#'+[r,g,b].map(x=>x.toString(16).padStart(2,'0')).join('');
+    meta.textContent=f.name+' · '+i.naturalWidth+'×'+i.naturalHeight+' · '+Math.round(f.size/1024)+'KB · رنگ میانگین '+hex+' (تحلیل معنایی تصویر پشتیبانی نمی‌شود)';
+    // Show processed (grayscale) thumbnail.
+    const gv=document.createElement('canvas');
+    gv.width=cw;gv.height=ch;
+    const gx=gv.getContext('2d');
+    gx.drawImage(i,0,0,cw,ch);
+    const gd=gx.getImageData(0,0,cw,ch);
+    for(let p=0;p<gd.data.length;p+=4){const y=0.299*gd.data[p]+0.587*gd.data[p+1]+0.114*gd.data[p+2];gd.data[p]=gd.data[p+1]=gd.data[p+2]=y;}
+    gx.putImageData(gd,0,0);
+    const gimg=document.createElement('img');
+    gimg.src=gv.toDataURL('image/jpeg',0.7);
+    gimg.style.maxWidth='120px';gimg.style.opacity='.85';gimg.style.marginTop='4px';
+    gimg.title='پیش‌نمایش پردازش‌شده (خاکستری)';
+    card.appendChild(gimg);
+  };
+  i.src=url;
+  card.appendChild(meta);
+  chat.appendChild(card);
+  chat.scrollTop=chat.scrollHeight;
+  addMsg('تصویر دریافت شد. کوه در این نسخه تصویر را تحلیل نمی‌کند (مدل بینایی ندارد).','bot');
+};
+
 send.addEventListener('click',async()=>{
   const text=inp.value.trim();
   if(!text||!modelReady) return;
@@ -163,14 +288,23 @@ send.addEventListener('click',async()=>{
   try{
     let out=canned(text);
     if(out===null){
+      const c=calc(text);
+      if(c!==null) out='نتیجه: '+c;
+    }
+    if(out===null && kb){
+      const hits=kb.search(text,1);
+      if(hits.length && KnowledgeBase.isStrong(hits[0])) out=hits[0].text;
+    }
+    if(out===null){
       const t0=performance.now();
       out=clean(generate(text,64));
       const dt=(performance.now()-t0).toFixed(0);
-      info.textContent='q4_0 · '+dt+'ms';
+      info.textContent='q4_0 · '+dt+'ms · '+kb.entries.length+' سند';
       if(out===null) out='متأسفانه پاسخ روشنی برای این پرسش ندارم. لطفاً پرسش را ساده‌تر یا دقیق‌تر بیان کنید.';
     }
     placeholder.textContent=out;
     placeholder.classList.remove('typing');
+    speak(out);
   }catch(e){
     placeholder.textContent='خطا: '+e;
     placeholder.classList.add('err');

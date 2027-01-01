@@ -108,7 +108,7 @@ EXTRA = [
     ("Earth", "زمین", "How many oceans are on Earth?", "There are 5 oceans on Earth.", "زمین چند اقیانوس دارد؟", "زمین ۵ اقیانوس دارد."),
     ("Asia", "آسیا", "Which country has the largest population in Asia?", "China has the largest population in Asia.", "کدام کشور در آسیا بیشترین جمعیت را دارد؟", "چین بیشترین جمعیت آسیا را دارد."),
     ("World", "جهان", "What is the largest continent?", "Asia is the largest continent.", "بزرگ‌ترین قاره کدام است؟", "آسیا بزرگ‌ترین قاره است."),
-    ("Europe", "اروپا", "What is the largest continent by land area?", "Asia has the largest land area.", "بزرگ‌ترین قاره از نظر مساحت زیست‌محیطی کدام است؟", "آسیا بزرگ‌ترین مساحت زیست‌محیطی را دارد."),
+    ("Largest continent", "بزرگ‌ترین قاره", "What is the largest continent by land area?", "Asia has the largest land area.", "بزرگ‌ترین قاره از نظر مساحت زیست‌محیطی کدام است؟", "آسیا بزرگ‌ترین مساحت زیست‌محیطی را دارد."),
     ("Africa", "آفریقا", "What is the largest country in Africa by area?", "Algeria is the largest country in Africa by area.", "بزرگ‌ترین کشور آفریقا از نظر مساحت کدام است؟", "الجزایر بزرگ‌ترین کشور آفریقا از نظر مساحت است."),
     ("North America", "آمریکای شمالی", "What is the largest country in North America?", "Canada is the largest country in North America.", "بزرگ‌ترین کشور آمریکای شمالی کدام است؟", "کانادا بزرگ‌ترین کشور آمریکای شمالی است."),
     ("South America", "آمریکای جنوبی", "What is the largest country in South America?", "Brazil is the largest country in South America.", "بزرگ‌ترین کشور آمریکای جنوبی کدام است؟", "برزیل بزرگ‌ترین کشور آمریکای جنوبی است."),

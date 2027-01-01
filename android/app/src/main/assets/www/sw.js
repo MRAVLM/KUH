@@ -1,5 +1,5 @@
-const CACHE = 'kuh-v7';
-const STATIC = ['./index.html','./manifest.json','./favicon.svg','./wasm/kuh_wasm.js','./wasm/kuh_wasm_bg.wasm','./model.kuh','./icon-192.jpg','./icon-512.jpg'];
+const CACHE = 'kuh-v8';
+const STATIC = ['./index.html','./manifest.json','./favicon.svg','./wasm/kuh_wasm.js','./wasm/kuh_wasm_bg.wasm','./model.kuh','./knowledge/kuh-facts.jsonl','./knowledge.js','./icon-192.jpg','./icon-512.jpg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(STATIC).catch(()=>{})));
   self.skipWaiting();
