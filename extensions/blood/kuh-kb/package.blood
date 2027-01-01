@@ -1,0 +1,5 @@
+Package {
+    name: "kuh-kb",
+    version: "0.1.0",
+    entry: "kuh.kb.main"
+}

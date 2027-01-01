@@ -1,0 +1,415 @@
+/// KUH offline knowledge base in Blood (experimental).
+///
+/// A small port of the Rust `kuh-tools::kb` core: Persian/Arabic
+/// normalization, keyword extraction, and BM25-style ranking over
+/// `knowledge/*.jsonl` documents. No floats log: the IDF is the log-free
+/// approximation (N + 1) / (df + 1), so ranking can differ slightly from Rust.
+///
+/// CLI: kuh-kb [KB.jsonl] QUERY WORDS...
+namespace kuh.kb
+
+@derive(std.Json)
+struct Doc {
+    id: str,
+    title: str,
+    lang: str,
+    text: str,
+    source: str,
+}
+
+struct Entry {
+    id: str,
+    title: str,
+    lang: str,
+    text: str,
+    source: str,
+    tf: Map<str, u64>,
+    len: u64,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Hit {
+    pub idx: u64,
+    pub score: f64,
+    pub coverage: f64,
+    pub matched: u64,
+    key: i64,
+}
+
+pub struct Kb {
+    entries: Vec<Entry>,
+    df: Map<str, u64>,
+    avg_len: f64,
+    n: u64,
+}
+
+/// True for a Persian/Arabic letter (U+0600..U+06FF).
+pub fn is_fa(s: str) -> bool {
+    for c in s.chars() {
+        let u: u32 = c
+        if u >= 1536 && u <= 1791 {
+            return true
+        }
+    }
+    false
+}
+
+fn is_stop(t: str) -> bool {
+    t == "what"
+        || t == "is"
+        || t == "the"
+        || t == "of"
+        || t == "in"
+        || t == "a"
+        || t == "an"
+        || t == "to"
+        || t == "and"
+        || t == "how"
+        || t == "many"
+        || t == "which"
+        || t == "who"
+        || t == "are"
+        || t == "does"
+        || t == "do"
+        || t == "on"
+        || t == "for"
+        || t == "was"
+        || t == "were"
+        || t == "when"
+        || t == "where"
+        || t == "did"
+        || t == "at"
+        || t == "that"
+        || t == "this"
+        || t == "it"
+        || t == "its"
+        || t == "be"
+        || t == "by"
+        || t == "with"
+        || t == "from"
+        || t == "as"
+        || t == "or"
+        || t == "can"
+        || t == "you"
+        || t == "i"
+        || t == "we"
+        || t == "they"
+        || t == "he"
+        || t == "she"
+        || t == "there"
+        || t == "about"
+        || t == "tell"
+        || t == "me"
+        || t == "please"
+        || t == "s"
+        || t == "چیست"
+        || t == "کجاست"
+        || t == "کدام"
+        || t == "چند"
+        || t == "است"
+        || t == "هستند"
+        || t == "هست"
+        || t == "بود"
+        || t == "که"
+        || t == "چه"
+        || t == "را"
+        || t == "از"
+        || t == "در"
+        || t == "به"
+        || t == "با"
+        || t == "برای"
+        || t == "این"
+        || t == "آن"
+        || t == "آیا"
+        || t == "یک"
+        || t == "های"
+        || t == "ها"
+        || t == "می"
+        || t == "هم"
+        || t == "تا"
+        || t == "بر"
+        || t == "و"
+        || t == "یا"
+        || t == "من"
+        || t == "تو"
+        || t == "او"
+        || t == "ما"
+        || t == "شما"
+        || t == "آنها"
+        || t == "خود"
+        || t == "هر"
+        || t == "همه"
+        || t == "لطفا"
+        || t == "بگو"
+        || t == "درباره"
+}
+
+/// Lowercase ASCII and map Persian/Arabic variants and digits to one form.
+pub fn normalize(s: str) -> str {
+    let t = std.text.ascii_lower_str(s)
+    let t = t.replace("ي", "ی")
+    let t = t.replace("ئ", "ی")
+    let t = t.replace("ك", "ک")
+    let t = t.replace("أ", "ا")
+    let t = t.replace("إ", "ا")
+    let t = t.replace("آ", "ا")
+    let t = t.replace("ٱ", "ا")
+    let t = t.replace("ة", "ه")
+    let t = t.replace("ؤ", "و")
+    let t = t.replace("ء", " ")
+    let t = t.replace("\u{200c}", " ")
+    let t = t.replace("\u{200d}", " ")
+    let t = t.replace("\u{0640}", " ")
+    let t = t.replace("۰", "0")
+    let t = t.replace("۱", "1")
+    let t = t.replace("۲", "2")
+    let t = t.replace("۳", "3")
+    let t = t.replace("۴", "4")
+    let t = t.replace("۵", "5")
+    let t = t.replace("۶", "6")
+    let t = t.replace("۷", "7")
+    let t = t.replace("۸", "8")
+    let t = t.replace("۹", "9")
+    let t = t.replace("٠", "0")
+    let t = t.replace("١", "1")
+    let t = t.replace("٢", "2")
+    let t = t.replace("٣", "3")
+    let t = t.replace("٤", "4")
+    let t = t.replace("٥", "5")
+    let t = t.replace("٦", "6")
+    let t = t.replace("٧", "7")
+    let t = t.replace("٨", "8")
+    let t = t.replace("٩", "9")
+    let t = t.replace("?", " ")
+    let t = t.replace("؟", " ")
+    let t = t.replace(".", " ")
+    let t = t.replace("،", " ")
+    let t = t.replace(",", " ")
+    let t = t.replace("!", " ")
+    let t = t.replace(":", " ")
+    let t = t.replace(";", " ")
+    let t = t.replace("(", " ")
+    let t = t.replace(")", " ")
+    let t = t.replace("[", " ")
+    let t = t.replace("]", " ")
+    let t = t.replace("{", " ")
+    let t = t.replace("}", " ")
+    let t = t.replace("\"", " ")
+    let t = t.replace("'", " ")
+    let t = t.replace("«", " ")
+    let t = t.replace("»", " ")
+    let t = t.replace("–", " ")
+    let t = t.replace("—", " ")
+    let t = t.replace("-", " ")
+    let t = t.replace("_", " ")
+    let t = t.replace("/", " ")
+    let t = t.replace("\\", " ")
+    let t = t.replace("\n", " ")
+    let t = t.replace("\t", " ")
+    let t = t.replace("\r", " ")
+    let parts = Vec.new<str>()
+    for p in t.split(" ") {
+        if !p.is_empty() {
+            parts.push(p.clone())
+        }
+    }
+    std.text.join(parts, " ")
+}
+
+/// Normalized words that are longer than one character and not stopwords.
+pub fn content_tokens(s: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for t in normalize(s).split(" ") {
+        if t.len() > 1 && !is_stop(t) {
+            out.push(t.clone())
+        }
+    }
+    out
+}
+
+fn add_term(mut tf: Map<str, u64>, mut df: Map<str, u64>, t: str) -> u64 {
+    let old = tf.lookup(t.clone()) ?? 0
+    if old == 0 {
+        let seen = df.lookup(t.clone()) ?? 0
+        df.insert(t.clone(), seen + 1)
+    }
+    tf.insert(t.clone(), old + 1)
+    old + 1
+}
+
+/// Build an index from JSONL documents.
+pub fn from_jsonl(text: str) -> Kb fails { std.json.Bad } {
+    let entries = Vec.new<Entry>()
+    let df = Map.new<str, u64>()
+    let total: u64 = 0
+    for line in text.lines() {
+        let l = line.trim()
+        if l.is_empty() {
+            continue
+        }
+        let d = std.json.decode<Doc>(l)?
+        if d.title.trim().is_empty() || d.text.trim().is_empty() {
+            continue
+        }
+        let tf = Map.new<str, u64>()
+        let len: u64 = 0
+        // Title tokens count twice, like the Rust implementation.
+        for _ in 0..2 {
+            for t in content_tokens(d.title) {
+                let _ = add_term(mut tf, mut df, t)
+                len += 1
+            }
+        }
+        for t in content_tokens(d.text) {
+            let _ = add_term(mut tf, mut df, t)
+            len += 1
+        }
+        total += len
+        entries.push(Entry {
+            id: d.id,
+            title: d.title,
+            lang: d.lang,
+            text: d.text,
+            source: d.source,
+            tf,
+            len,
+        })
+    }
+    let n = entries.len()
+    let avg_len = if n == 0 { 1.0 } else { total.to_f64() / n.to_f64() }
+    Kb { entries, df, avg_len, n }
+}
+
+/// Rank documents for a query. Hits are sorted by score (high first).
+pub fn search(kb: Kb, query: str, max: u64) -> Vec<Hit> {
+    let hits = Vec.new<Hit>()
+    if kb.n == 0 {
+        return hits
+    }
+    let uniq = Vec.new<str>()
+    for t in content_tokens(query) {
+        if !uniq.contains(t) {
+            uniq.push(t.clone())
+        }
+    }
+    if uniq.is_empty() {
+        return hits
+    }
+    let qfa = is_fa(query)
+    let k1 = 1.2
+    let b = 0.75
+    for i in 0..kb.entries.len() {
+        let e = kb.entries[i]
+        let score = 0.0
+        let matched: u64 = 0
+        for t in uniq {
+            let f = e.tf.lookup(t) ?? 0
+            if f > 0 {
+                matched += 1
+                let dfv = kb.df.lookup(t) ?? 1
+                let idf = (kb.n.to_f64() + 1.0) / (dfv.to_f64() + 1.0)
+                let ff = f.to_f64()
+                let norm = ff + k1 * (1.0 - b + b * e.len.to_f64() / kb.avg_len)
+                score += idf * (ff * (k1 + 1.0)) / norm
+            }
+        }
+        if matched > 0 {
+            let coverage = matched.to_f64() / uniq.len().to_f64()
+            if e.lang == (if qfa { "fa" } else { "en" }) {
+                score *= 1.25
+            }
+            hits.push(Hit { idx: i, score, coverage, matched, key: (score * 1000.0).to_i64() })
+        }
+    }
+    hits.sort_by { a, b =>
+        match b.key.cmp(a.key) {
+            .Equal => a.idx.cmp(b.idx),
+            o => o,
+        }
+    }
+    if hits.len() > max {
+        hits.truncate(max)
+    }
+    hits
+}
+
+/// True when a hit covers most of the question keywords.
+pub fn is_strong(h: Hit) -> bool {
+    h.coverage >= 0.66 && h.matched >= 1
+}
+
+/// Answer one query against JSONL text and return printable lines.
+pub fn answer(kb_text: str, query: str, max: u64) -> str fails { std.json.Bad } {
+    let kb = from_jsonl(kb_text)?
+    let hits = search(kb, query, max)
+    let out = "query: $query\n"
+    if hits.is_empty() {
+        out.push("no match\n")
+    }
+    for i in 0..hits.len() {
+        let h = hits[i]
+        let e = kb.entries[h.idx]
+        let tag = if is_strong(h) { "strong" } else { "weak" }
+        out.push("[${i + 1}] ${e.title} (${e.lang}, coverage ${h.coverage}, score ${h.score}, $tag) - ${e.source}\n")
+        out.push("    ${e.text}\n")
+    }
+    out
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let kb_path = if args.len() > 0 { args[0].clone() } else { "knowledge/kuh-facts.jsonl" }
+        let query = ""
+        for i in 1..args.len() {
+            if i > 1 {
+                query.push(" ")
+            }
+            query.push(args[i])
+        }
+        let text = std.sys.Fs.read_text(kb_path)?
+        std.sys.Stdio.write_out(answer(text, query, 3)?)?
+    }
+}
+
+const SAMPLE: str = "{\"id\":\"fr\",\"title\":\"France\",\"lang\":\"en\",\"text\":\"France is a country in Europe. Its capital is Paris.\",\"source\":\"test\"}\n{\"id\":\"ir\",\"title\":\"فرانسه\",\"lang\":\"fa\",\"text\":\"فرانسه کشوری در اروپا است. پایتخت آن پاریس است.\",\"source\":\"test\"}\n{\"id\":\"fe\",\"title\":\"Iron\",\"lang\":\"en\",\"text\":\"The chemical symbol of iron is Fe.\",\"source\":\"test\"}\n"
+
+test "normalizes persian letters and digits" {
+    assert normalize("پايتخت ۱۲ كجاست؟") == "پایتخت 12 کجاست"
+    assert is_fa("پایتخت فرانسه کجاست؟")
+    assert !is_fa("What is the capital of France?")
+}
+
+test "ranks the english capital document first" {
+    let kb = from_jsonl(SAMPLE)?
+    let hits = search(kb, "What is the capital of France?", 3)
+    assert hits.len() > 0
+    let top = hits[0]
+    assert kb.entries[top.idx].title == "France"
+    assert is_strong(top)
+}
+
+test "ranks the persian capital document first" {
+    let kb = from_jsonl(SAMPLE)?
+    let hits = search(kb, "پايتخت فرانسه كجاست؟", 3)
+    assert hits.len() > 0
+    let top = hits[0]
+    assert kb.entries[top.idx].title == "فرانسه"
+    assert is_strong(top)
+}
+
+test "rejects an unrelated question" {
+    let kb = from_jsonl(SAMPLE)?
+    let hits = search(kb, "How do I bake a chocolate cake?", 3)
+    assert hits.is_empty() || !is_strong(hits[0])
+}
+
+test "answers from the real KUH knowledge base" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("../../../knowledge/kuh-facts.jsonl")?
+        let out = answer(text, "What is the chemical symbol of gold?", 1)?
+        assert out.contains("Gold")
+        assert out.contains("Au")
+        assert out.contains("strong")
+    }
+}

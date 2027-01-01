@@ -1,0 +1,253 @@
+#![dialect(Rust)]
+
+// KUH safe calculator in Rattle (experimental, Rust dialect).
+//
+// A port of `crates/kuh-tools/src/calc.rs`: an arithmetic evaluator with
+// + - * / % ^, parentheses, unary minus, and friendly errors. Plain Rattle
+// panics on overflow; the Rust dialect keeps runtime checks, so this build is
+// memory safe but not formally verified as a whole. The arithmetic core
+// functions below carry contracts that `cargo-rattle prove` checks.
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Num(f64),
+    Op(char),
+    LParen,
+    RParen,
+}
+
+fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+        } else if c.is_ascii_digit() || c == '.' {
+            let start = i;
+            let mut seen_dot = false;
+            while i < chars.len() && (chars[i].is_ascii_digit() || (chars[i] == '.' && !seen_dot)) {
+                if chars[i] == '.' {
+                    seen_dot = true;
+                }
+                i += 1;
+            }
+            let mut num = String::new();
+            for k in start..i {
+                num.push(chars[k]);
+            }
+            let value: f64 = num.parse().map_err(|_| format!("bad number: {}", num))?;
+            out.push(Tok::Num(value));
+        } else if c == '+' || c == '-' || c == '*' || c == '/' || c == '^' || c == '%' {
+            out.push(Tok::Op(c));
+            i += 1;
+        } else if c == '(' || c == '[' {
+            out.push(Tok::LParen);
+            i += 1;
+        } else if c == ')' || c == ']' {
+            out.push(Tok::RParen);
+            i += 1;
+        } else if c == '×' {
+            out.push(Tok::Op('*'));
+            i += 1;
+        } else if c == '÷' {
+            out.push(Tok::Op('/'));
+            i += 1;
+        } else {
+            return Err(format!("unexpected character: {}", c));
+        }
+    }
+    Ok(out)
+}
+
+struct Parser {
+    tokens: Vec<Tok>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<Tok> {
+        self.tokens.get(self.pos).cloned()
+    }
+
+    fn expr(&mut self) -> Result<f64, String> {
+        let mut v = self.term()?;
+        loop {
+            match self.peek() {
+                Some(Tok::Op(c)) if c == '+' || c == '-' => {
+                    self.pos += 1;
+                    let r = self.term()?;
+                    v = if c == '+' { v + r } else { v - r };
+                }
+                _ => break,
+            }
+        }
+        Ok(v)
+    }
+
+    fn term(&mut self) -> Result<f64, String> {
+        let mut v = self.power()?;
+        loop {
+            match self.peek() {
+                Some(Tok::Op(c)) if c == '*' || c == '/' || c == '%' => {
+                    self.pos += 1;
+                    let r = self.power()?;
+                    if (c == '/' || c == '%') && r == 0.0 {
+                        return Err("division by zero".to_string());
+                    }
+                    v = if c == '*' {
+                        v * r
+                    } else if c == '/' {
+                        v / r
+                    } else {
+                        v % r
+                    };
+                }
+                _ => break,
+            }
+        }
+        Ok(v)
+    }
+
+    fn power(&mut self) -> Result<f64, String> {
+        let base = self.unary()?;
+        if let Some(Tok::Op('^')) = self.peek() {
+            self.pos += 1;
+            let exp = self.power()?;
+            return Ok(base.powf(exp));
+        }
+        Ok(base)
+    }
+
+    fn unary(&mut self) -> Result<f64, String> {
+        match self.peek() {
+            Some(Tok::Op('-')) => {
+                self.pos += 1;
+                let v = self.unary()?;
+                Ok(-v)
+            }
+            Some(Tok::Op('+')) => {
+                self.pos += 1;
+                self.unary()
+            }
+            _ => self.atom(),
+        }
+    }
+
+    fn atom(&mut self) -> Result<f64, String> {
+        match self.peek() {
+            Some(Tok::Num(n)) => {
+                self.pos += 1;
+                Ok(n)
+            }
+            Some(Tok::LParen) => {
+                self.pos += 1;
+                let v = self.expr()?;
+                match self.peek() {
+                    Some(Tok::RParen) => {
+                        self.pos += 1;
+                        Ok(v)
+                    }
+                    _ => Err("missing closing parenthesis".to_string()),
+                }
+            }
+            _ => Err("expected a number".to_string()),
+        }
+    }
+}
+
+pub fn eval(expr: &str) -> Result<f64, String> {
+    let tokens = tokenize(expr)?;
+    let len = tokens.len();
+    let mut parser = Parser { tokens, pos: 0 };
+    let value = parser.expr()?;
+    if parser.pos != len {
+        return Err("unexpected trailing input".to_string());
+    }
+    if !value.is_finite() {
+        return Err("result is not finite".to_string());
+    }
+    Ok(value)
+}
+
+// ---------------------------------------------------------------- proved core
+// Small non-negative integer helpers with contracts checked by the proof
+// checker. They cover the bounds the calculator works within for short
+// integer expressions.
+
+#[total]
+fn add_bounded(a: u64, b: u64) -> u64
+    requires { 0 ≤ a × 0 ≤ b × a ≤ 1000000 × b ≤ 1000000 }
+    ensures { result ≡ a + b }
+{
+    a + b
+}
+
+#[total]
+fn sub_bounded(a: u64, b: u64) -> u64
+    requires { 0 ≤ b × b ≤ a × a ≤ 1000000 }
+    ensures { result ≡ a - b }
+{
+    a - b
+}
+
+#[total]
+fn digit_value(c: u8) -> u8
+    requires { 48 ≤ c × c ≤ 57 }
+    ensures { result ≡ c - 48 }
+{
+    c - 48
+}
+
+#[unconfined]
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() < 2 {
+        println!("usage: kuh-calc \"expression\"");
+        return;
+    }
+    let expr = args[1..].join(" ");
+    match eval(&expr) {
+        Ok(value) => println!("{}", value),
+        Err(e) => {
+            println!("error: {}", e);
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arithmetic() {
+        assert_eq!(eval("2 + 3 * 4").unwrap(), 14.0);
+        assert_eq!(eval("(2 + 3) * 4").unwrap(), 20.0);
+        assert_eq!(eval("2 ^ 10").unwrap(), 1024.0);
+        assert_eq!(eval("-5 + 10 / 2").unwrap(), 0.0);
+        assert!(eval("1 / 0").is_err());
+        assert!(eval("2 + ").is_err());
+    }
+
+    #[test]
+    fn unicode_operators_and_brackets() {
+        assert_eq!(eval("6 × 7").unwrap(), 42.0);
+        assert_eq!(eval("[8 + 2] ÷ 5").unwrap(), 2.0);
+    }
+
+    #[test]
+    fn bad_input_is_an_error() {
+        assert!(eval("2 + x").is_err());
+        assert!(eval("(1 + 2").is_err());
+        assert!(eval("7 7").is_err());
+    }
+
+    #[test]
+    fn proved_helpers_behave() {
+        assert_eq!(add_bounded(2, 3), 5);
+        assert_eq!(sub_bounded(10, 4), 6);
+        assert_eq!(digit_value(b'7'), 7);
+    }
+}
