@@ -88,18 +88,22 @@
     <img src="/logo.svg" alt="کوه">
     <div class="brand">
       <b>کوه</b>
-      <span>هوش مصنوعی لوکال — آفلاین روی دستگاه شما</span>
+      <span>دموی آزمایشی هوش مصنوعی لوکال — آفلاین روی دستگاه شما</span>
     </div>
     <span id="status" class="status off">در حال بارگذاری…</span>
   </header>
+  <div id="notice" style="font-size:12px;color:var(--muted);background:#fbfaf6;border-bottom:1px solid var(--line);padding:8px 18px;line-height:1.7;">
+مدل آموزشی این نسخه فقط ۲٫۲ میلیون پارامتر دارد و در حد یک دموی کوچک است: دانش و استدلال آن ضعیف است، تفکر و پاسخ با وب قابل اتکا نیستند (پنجره‌ی متن ۱۲۸ توکن است)، و مدل تصویر یا صوت را «نمی‌بیند»؛ تصویر فقط با OCR و صدا فقط با ابزارهای محلی و در صورت نصب خوانده می‌شود. GGUF/ONNX و DFlash پشتیبانی نمی‌شوند. پایگاه دانش آفلاین یک راه‌حل بازیابی است: اگر سند مناسبی در پوشه‌ی knowledge پیدا شود، پاسخ مستقیم از آن سند می‌آید؛ وگرنه مدل کوچک پاسخ می‌دهد.
+  </div>
 
   <main id="chat"></main>
 
   <section class="composer">
     <div class="options">
+      <label class="opt" title="جست‌وجو در فایل‌های پوشه knowledge؛ پاسخ دقیق و آفلاین بدون اجرای مدل"><input type="checkbox" id="opt-kb" checked> پایگاه دانش آفلاین</label>
       <label class="opt"><input type="checkbox" id="opt-web"> جست‌وجوی وب</label>
-      <label class="opt"><input type="checkbox" id="opt-think" checked> نمایش تفکر</label>
-      <button class="btn" id="btn-file" type="button" style="height:28px;padding:0 10px;font-size:12px;border-radius:999px;">افزودن فایل / تصویر / صدا</button>
+      <label class="opt" title="فقط الگوی آموزشی ساده؛ استدلال قابل اتکا نیست"><input type="checkbox" id="opt-think" checked> نمایش تفکر (آزمایشی)</label>
+      <button class="btn" id="btn-file" type="button" style="height:28px;padding:0 10px;font-size:12px;border-radius:999px;" title="فایل متن استخراج می‌شود؛ تصویر فقط OCR؛ صدا فقط تبدیل به متن">افزودن فایل، تصویر (OCR) یا صدا (تبدیل به متن)</button>
       <input type="file" id="file" hidden>
     </div>
     <div class="row">
@@ -107,7 +111,7 @@
       <textarea id="input" rows="1" placeholder="پیام خود را بنویسید…"></textarea>
       <button class="btn primary" id="btn-send" type="button">ارسال</button>
     </div>
-    <div class="hint" id="hint">همه‌چیز روی همین دستگاه اجرا می‌شود. برای تصویر و صدا، موتورهای محلی مثل tesseract / whisper.cpp / espeak-ng لازم است.</div>
+    <div class="hint" id="hint">همه‌چیز روی همین دستگاه اجرا می‌شود. تصویر فقط با OCR (tesseract) و صدا فقط با تبدیل گفتار به متن (whisper.cpp) و خواندن (espeak-ng) کار می‌کند و این ابزارها باید نصب باشند. مدل بینایی وجود ندارد و متن اضافه‌شده به‌خاطر پنجره‌ی ۱۲۸ توکنی کوتاه می‌شود.</div>
   </section>
 </div>
 
@@ -157,16 +161,24 @@ function renderAssistant(res, waiting) {
     src.appendChild(el('div', '', 'منابع:'));
     for (const s of res.sources) {
       const line = el('div');
-      const a = document.createElement('a');
-      a.href = s.url; a.target = '_blank'; a.rel = 'noopener';
-      a.textContent = '[' + s.index + '] ' + s.title;
-      line.appendChild(a);
+      if (s.url.startsWith('kb://')) {
+        line.textContent = '[' + s.index + '] ' + s.title + ' — پایگاه دانش آفلاین';
+      } else {
+        const a = document.createElement('a');
+        a.href = s.url; a.target = '_blank'; a.rel = 'noopener';
+        a.textContent = '[' + s.index + '] ' + s.title;
+        line.appendChild(a);
+      }
       src.appendChild(line);
     }
     waiting.body.appendChild(src);
   }
   const meta = el('div', 'meta');
-  meta.appendChild(el('span', '', `${res.completion_tokens} توکن • ${res.tokens_per_sec.toFixed(1)} توکن/ثانیه`));
+  if (res.grounding === 'kb') {
+    meta.appendChild(el('span', '', 'پاسخ مستقیم از پایگاه دانش آفلاین (بدون اجرای مدل)'));
+  } else {
+    meta.appendChild(el('span', '', `${res.completion_tokens} توکن • ${res.tokens_per_sec.toFixed(1)} توکن/ثانیه`));
+  }
   const speak = el('button', '', '🔊 خواندن');
   speak.type = 'button';
   speak.onclick = async () => {
@@ -198,6 +210,7 @@ async function send() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         messages: history,
+        kb: document.getElementById('opt-kb').checked,
         web: document.getElementById('opt-web').checked,
         think: document.getElementById('opt-think').checked,
       }),
@@ -285,9 +298,9 @@ document.getElementById('btn-mic').onclick = async () => {
 };
 
 // ---- boot ----
-addMessage('assistant', 'سلام! من کوه هستم، هوش مصنوعی لوکال شما. هر سؤالی دارید بپرسید.');
+addMessage('assistant', 'سلام! من کوه هستم، یک دموی کوچک و آزمایشی. پاسخ‌هایم محدود و گاهی غلط است.');
 fetch('/api/status').then(r => r.json()).then(s => {
-  statusEl.textContent = `آماده • ${(s.stats.active_params / 1e6).toFixed(2)}M فعال از ${(s.stats.total_params / 1e6).toFixed(2)}M`;
+  statusEl.textContent = `آماده • دموی ${(s.stats.active_params / 1e6).toFixed(2)}M فعال از ${(s.stats.total_params / 1e6).toFixed(2)}M`;
   statusEl.classList.remove('off');
 }).catch(() => { statusEl.textContent = 'سرور در دسترس نیست'; });
 </script>

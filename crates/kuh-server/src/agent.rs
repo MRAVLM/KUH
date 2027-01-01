@@ -3,8 +3,10 @@
 
 use kuh_core::model::{format_chat, GenOpts, Model};
 use kuh_core::tokenizer;
+use kuh_tools::kb::{is_strong, KnowledgeBase};
 use kuh_tools::net;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,6 +22,9 @@ pub struct ChatReq {
     pub web: bool,
     #[serde(default)]
     pub think: bool,
+    /// Use the offline knowledge base when it can answer directly. Default: true.
+    #[serde(default)]
+    pub kb: Option<bool>,
     pub temperature: Option<f32>,
     pub max_tokens: Option<usize>,
     pub seed: Option<u64>,
@@ -38,6 +43,8 @@ pub struct ChatRes {
     pub answer: String,
     pub thinking: Option<String>,
     pub sources: Vec<Source>,
+    /// Where the answer came from: "kb" (offline knowledge base), "web" or "model".
+    pub grounding: String,
     pub prompt_tokens: usize,
     pub completion_tokens: usize,
     pub seconds: f64,
@@ -48,7 +55,21 @@ pub struct ChatRes {
 pub struct Agent {
     pub model: Model,
     pub system: Option<String>,
+    pub kb: KnowledgeBase,
     pub last_prompt_preview: String,
+}
+
+fn load_kb() -> KnowledgeBase {
+    let dir = std::env::var("KUH_KB")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("knowledge"));
+    if dir.is_dir() {
+        KnowledgeBase::load_dir(&dir)
+    } else {
+        KnowledgeBase::empty()
+    }
 }
 
 fn last_user(messages: &[ChatMessage]) -> String {
@@ -84,7 +105,12 @@ fn web_context(query: &str) -> (String, Vec<Source>) {
 
 impl Agent {
     pub fn new(model: Model, system: Option<String>) -> Agent {
-        Agent { model, system, last_prompt_preview: String::new() }
+        Agent { model, system, kb: load_kb(), last_prompt_preview: String::new() }
+    }
+
+    pub fn with_kb(mut self, kb: KnowledgeBase) -> Agent {
+        self.kb = kb;
+        self
     }
 
     /// Build prompt ids for the conversation, keeping it inside the model's
@@ -136,6 +162,7 @@ impl Agent {
                 answer: String::new(),
                 thinking: None,
                 sources: vec![],
+                grounding: "model".into(),
                 prompt_tokens: 0,
                 completion_tokens: 0,
                 seconds: 0.0,
@@ -143,6 +170,36 @@ impl Agent {
                 finish_reason: "empty".into(),
             };
         }
+        // Offline-first: answer directly from the local knowledge base when it
+        // matches the question well. This path does not run the small model.
+        let use_kb = req.kb.unwrap_or(true);
+        if use_kb && !self.kb.is_empty() && !question.trim().is_empty() {
+            let hits = self.kb.search(&question, 3);
+            if let Some(top) = hits.first() {
+                if is_strong(top) {
+                    let snippet: String = top.text.chars().take(160).collect();
+                    let sources = vec![Source {
+                        index: 1,
+                        title: top.title.clone(),
+                        url: format!("kb://{}", top.id),
+                        snippet,
+                    }];
+                    let seconds = started.elapsed().as_secs_f64();
+                    return ChatRes {
+                        answer: top.text.clone(),
+                        thinking: None,
+                        sources,
+                        grounding: "kb".into(),
+                        prompt_tokens: 0,
+                        completion_tokens: 0,
+                        seconds,
+                        tokens_per_sec: 0.0,
+                        finish_reason: "knowledge".into(),
+                    };
+                }
+            }
+        }
+        let mut grounding = "model";
         if req.web && !question.trim().is_empty() {
             let (ctx, srcs) = web_context(&question);
             if !ctx.is_empty() {
@@ -154,6 +211,7 @@ impl Agent {
                     );
                 }
                 sources = srcs;
+                grounding = "web";
             }
         }
         let max_new = req.max_tokens.unwrap_or(160).max(1);
@@ -181,6 +239,7 @@ impl Agent {
             answer,
             thinking,
             sources,
+            grounding: grounding.into(),
             prompt_tokens: out.prompt_tokens,
             completion_tokens: out.completion_tokens,
             seconds,

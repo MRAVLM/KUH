@@ -2,5 +2,6 @@
 
 pub mod calc;
 pub mod docs;
+pub mod kb;
 pub mod media;
 pub mod net;

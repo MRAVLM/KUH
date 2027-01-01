@@ -8,6 +8,56 @@ use kuh_server::{Agent, ChatMessage, ChatReq};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+fn kb_dir(args: &[String]) -> PathBuf {
+    if let Some(d) = flag(args, "--dir") {
+        return PathBuf::from(d);
+    }
+    if let Ok(d) = std::env::var("KUH_KB") {
+        if !d.trim().is_empty() {
+            return PathBuf::from(d);
+        }
+    }
+    PathBuf::from("knowledge")
+}
+
+fn cmd_kb(args: &[String]) -> Result<(), String> {
+    let dir = kb_dir(args);
+    let kb = kuh_tools::kb::KnowledgeBase::load_dir(&dir);
+    if kb.is_empty() {
+        return Err(format!("no knowledge documents found in {}", dir.display()));
+    }
+    let query = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            !a.starts_with("--")
+                && !(*i > 0 && args[i - 1] == "--dir")
+                && !(*i > 0 && args[i - 1] == "--max")
+        })
+        .map(|(_, a)| a.clone())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let max: usize = flag(args, "--max").and_then(|v| v.parse().ok()).unwrap_or(3);
+    let hits = kb.search(&query, max);
+    println!("query: {query}\nknowledge: {} documents in {}", kb.len(), dir.display());
+    if hits.is_empty() {
+        println!("no match");
+    }
+    for (i, h) in hits.iter().enumerate() {
+        println!(
+            "[{}] {} ({}, coverage {:.2}, score {:.2}) — {}\n    {}",
+            i + 1,
+            h.title,
+            h.lang,
+            h.coverage,
+            h.score,
+            h.source,
+            h.text
+        );
+    }
+    Ok(())
+}
+
 fn default_model() -> PathBuf {
     if let Ok(m) = std::env::var("KUH_MODEL") {
         if !m.trim().is_empty() {
@@ -46,18 +96,20 @@ fn help() {
         r#"KUH (کوه) — local AI runtime
 
 USAGE:
-  kuh serve    [--model PATH] [--host 127.0.0.1] [--port 8080] [--system TEXT]
+  kuh serve    [--model PATH] [--host 127.0.0.1] [--port 8080] [--system TEXT] [--kb DIR]
   kuh chat     [--model PATH] [--web] [--think] [--temperature 0.7] [--max-tokens 160]
   kuh generate [--model PATH] --prompt TEXT [--max-tokens 160] [--temperature 0.0]
   kuh info     [--model PATH]
   kuh quantize --in model.kuh --out model-q4.kuh --dtype q4_0|q8_0|f32
   kuh bench    [--model PATH] [--tokens 64]
+  kuh kb       "query" [--dir knowledge] [--max 3]
   kuh search   "query" [--max 5]
   kuh extract  FILE
   kuh calc     "2 + 3 * 4"
 
 Environment:
   KUH_MODEL             default model path
+  KUH_KB                knowledge directory (default: knowledge)
   KUH_WHISPER_BIN       whisper.cpp binary (default: whisper-cli / whisper)
   KUH_WHISPER_MODEL     GGML whisper model path (default: models/ggml-base.bin)
   KUH_ESPEAK_BIN        espeak-ng binary
@@ -116,10 +168,11 @@ fn cmd_chat(args: &[String]) -> Result<(), String> {
     let model = Model::load(&p)?;
     let web_default = has_flag(args, "--web");
     let think_default = has_flag(args, "--think");
+    let mut kb = !has_flag(args, "--no-kb");
     let temperature = flag(args, "--temperature").and_then(|v| v.parse().ok()).unwrap_or(0.7);
     let max_tokens = flag(args, "--max-tokens").and_then(|v| v.parse().ok()).unwrap_or(160);
     let mut agent = Agent::new(model, flag(args, "--system"));
-    println!("KUH chat ({}) — /web toggles web search, /think toggles reasoning view, /exit quits", p.display());
+    println!("KUH chat ({}) — /web web search, /kb offline knowledge base, /think reasoning view, /exit quits", p.display());
     let mut history: Vec<ChatMessage> = Vec::new();
     let mut web = web_default;
     let mut think = think_default;
@@ -147,6 +200,11 @@ fn cmd_chat(args: &[String]) -> Result<(), String> {
                 println!("[think = {think}]");
                 continue;
             }
+            "/kb" => {
+                kb = !kb;
+                println!("[kb = {kb}]");
+                continue;
+            }
             "/clear" => {
                 history.clear();
                 println!("[history cleared]");
@@ -159,6 +217,7 @@ fn cmd_chat(args: &[String]) -> Result<(), String> {
             messages: history.clone(),
             web,
             think,
+            kb: Some(kb),
             temperature: Some(temperature),
             max_tokens: Some(max_tokens),
             seed: None,
@@ -166,6 +225,9 @@ fn cmd_chat(args: &[String]) -> Result<(), String> {
         let res = agent.chat(&req);
         if let Some(t) = &res.thinking {
             println!("[تفکر] {t}");
+        }
+        if res.grounding == "kb" {
+            println!("[پایگاه دانش آفلاین]");
         }
         println!("کوه> {}", res.answer);
         for s in &res.sources {
@@ -237,6 +299,7 @@ fn main() {
             kuh_server::serve(&p, &host, port, flag(rest, "--system"))
         }
         "info" => cmd_info(rest),
+        "kb" => cmd_kb(rest),
         "generate" => cmd_generate(rest),
         "chat" => cmd_chat(rest),
         "quantize" => cmd_quantize(rest),

@@ -11,6 +11,10 @@ import argparse
 import json
 import os
 import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import facts as factlib  # noqa: E402
 
 random.seed(1337)
 
@@ -259,6 +263,16 @@ def build():
     for en, fa in pairs:
         rows.append(chat("Translate to Persian: %s" % en, fa))
         rows.append(chat("Translate to English: %s" % fa, en))
+    # Curated knowledge facts (fa + en) from train/facts.py.
+    for f in factlib.FACTS:
+        en_q, en_a = f["en"]
+        fa_q, fa_a = f["fa"]
+        rows.append(chat(en_q, en_a))
+        rows.append(chat(fa_q, fa_a))
+    # Arithmetic drills: multiplication table, subtraction, squares.
+    for en_q, en_a, fa_q, fa_a in factlib.math_drills():
+        rows.append(chat(en_q, en_a))
+        rows.append(chat(fa_q, fa_a))
     random.shuffle(rows)
     return rows
 

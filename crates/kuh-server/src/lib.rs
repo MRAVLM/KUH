@@ -176,7 +176,12 @@ fn handle(agent: &Arc<Mutex<Agent>>, req: &Request) -> Response {
                         "file_extract": ["txt","md","html","pdf","docx","xlsx","pptx","csv","json","code"],
                         "image": "decode + metadata + OCR via tesseract (optional)",
                         "audio": "ASR via whisper.cpp (optional), TTS via espeak-ng (optional)",
-                        "calculator": true
+                        "calculator": true,
+                        "knowledge_base": {
+                            "documents": a.kb.len(),
+                            "dir": a.kb.dir,
+                            "mode": "offline BM25 retrieval; strong matches answer directly without the model"
+                        }
                     }
                 }),
             )
@@ -222,6 +227,7 @@ fn handle(agent: &Arc<Mutex<Agent>>, req: &Request) -> Response {
                 messages: msgs,
                 web: v["kuh_web"].as_bool().unwrap_or(false),
                 think: true,
+                kb: v["kuh_kb"].as_bool(),
                 temperature: v["temperature"].as_f64().map(|x| x as f32),
                 max_tokens: v["max_tokens"].as_u64().map(|x| x as usize),
                 seed: v["seed"].as_u64(),
@@ -291,6 +297,16 @@ fn handle(agent: &Arc<Mutex<Agent>>, req: &Request) -> Response {
                 Ok(x) => json_resp(200, json!({"expr": expr, "value": x})),
                 Err(e) => err_resp(400, e),
             }
+        }
+        ("POST", "/api/kb") => {
+            let Ok(v) = serde_json::from_slice::<Value>(&req.body) else {
+                return err_resp(400, "invalid JSON body");
+            };
+            let q = v["query"].as_str().unwrap_or("");
+            let n = v["max"].as_u64().unwrap_or(3) as usize;
+            let a = agent.lock().unwrap();
+            let hits = a.kb.search(q, n);
+            json_resp(200, json!({"query": q, "documents": a.kb.len(), "results": hits}))
         }
         ("POST", "/api/search") => {
             let Ok(v) = serde_json::from_slice::<Value>(&req.body) else {
