@@ -338,6 +338,7 @@ impl Model {
     }
 
     pub fn load_bytes_opts(data: &[u8], opts: &MemOpts) -> Result<Model, String> {
+        #[cfg(not(target_arch = "wasm32"))]
         let t0 = Instant::now();
         let hdr = format::read_header_bytes(data)?;
         let len = data.len() as u64;
@@ -352,7 +353,8 @@ impl Model {
         }
         let mut m = Model::from_store(hdr.config, hdr.tokenizer, w, None, opts.clone())?;
         m.file_bytes = len;
-        m.load_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(not(target_arch = "wasm32"))]
+        { m.load_ms = t0.elapsed().as_secs_f64() * 1000.0; }
         Ok(m)
     }
 
@@ -657,6 +659,7 @@ impl Model {
     /// Autoregressive generation. Special markers such as `<|think|>` are
     /// decoded literally so callers can split reasoning from the answer.
     pub fn generate(&mut self, prompt: &[u32], opts: &GenOpts) -> GenOut {
+        #[cfg(not(target_arch = "wasm32"))]
         let t0 = Instant::now();
         let max_seq = self.cfg.max_seq;
         let mut ids: Vec<u32> = prompt.to_vec();
@@ -709,6 +712,9 @@ impl Model {
                 }
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        let seconds = 0.0f64;
+        #[cfg(not(target_arch = "wasm32"))]
         let seconds = t0.elapsed().as_secs_f64();
         GenOut {
             text,
