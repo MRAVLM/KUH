@@ -70,7 +70,7 @@ Fact check (`train/eval_facts.py --n 10`, 40 questions covering facts in both la
 | Run 3 through `/api/chat` with `kb:false` | 16/40 |
 | Run 3 through `/api/chat` with the offline knowledge base (default) | 23/40; 17 answers came directly from the knowledge base without running the model |
 
-These are small synthetic tests on facts the model was trained on or that exist in the knowledge base. They do not measure general knowledge.
+These are small synthetic tests on facts the model was trained on or that exist in the knowledge base. They do not measure general knowledge. The full benchmark (engine speed, memory, knowledge base, server latency, tools, Blood and Rattle parts) is in `docs/BENCHMARKS.md` in the repository.
 
 Sample greedy outputs (`kuh generate --temperature 0`):
 

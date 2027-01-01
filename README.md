@@ -10,6 +10,7 @@
   <a href="docs/ARCHITECTURE.md">معماری</a> ·
   <a href="docs/MODEL_CARD.md">کارت مدل</a> ·
   <a href="docs/TRAINING.md">آموزش و بازتولید</a> ·
+  <a href="docs/BENCHMARKS.md">بنچمارک کامل</a> ·
   <a href="docs/FRONTIER_NOTES.md">الهام از مدل‌های پیشرو</a>
 </p>
 
@@ -148,10 +149,10 @@ extensions/          پیاده‌سازی‌های آزمایشی: Blood (پا�
 train/               ساخت پیکره و دانش (facts.py)، توکنایزر، مدل numpy، آموزش، ارزیابی
 data/                پیکره‌ی seed (با اسکریپت ساخته می‌شود)
 knowledge/           پایگاه دانش آفلاین (kuh-facts.jsonl) و راهنما
-scripts/             اجرا و آموزش یک‌خطی
+scripts/             اجرا، آموزش و بنچمارک (`benchmark.py`)
 models/              مدل‌های آموزش‌دیده (.kuh)
 assets/              لوگوی کوه
-docs/                معماری، آموزش، کارت مدل، یادداشت مدل‌های پیشرو
+docs/                معماری، آموزش، کارت مدل، بنچمارک، یادداشت مدل‌های پیشرو
 ```
 
 ## مجوز
