@@ -114,6 +114,7 @@ async function boot(){
       progress.textContent='';
       inp.disabled=false;send.disabled=false;
       info.textContent='q4_0 · آفلاین';
+      setTimeout(()=>inp.focus(),50);
       addMsg('سلام! من کوه هستم. چطور می‌توانم کمک کنم؟','bot');
       return;
     }catch(e){
