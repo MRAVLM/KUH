@@ -23,12 +23,26 @@ jobs:
         run: |
           mkdir -p android/app/src/main/assets/www
           cp -r mobile/* android/app/src/main/assets/www/
-      - name: Build debug APK
-        run: cd android && gradle assembleDebug
+      - name: Generate release keystore
+        run: |
+          cd android
+          keytool -genkeypair -v \
+            -keystore release.keystore \
+            -alias kuh -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass kuhpass -keypass kuhpass \
+            -dname "CN=KUH, OU=KUH, O=KUH, L=NA, ST=NA, C=IR"
+      - name: Build release APK
+        run: |
+          cd android
+          gradle assembleRelease \
+            -PRELEASE_KEYSTORE=release.keystore \
+            -PRELEASE_KEYSTORE_PASSWORD=kuhpass \
+            -PRELEASE_KEY_ALIAS=kuh \
+            -PRELEASE_KEY_PASSWORD=kuhpass
       - name: Prepare APK
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/debug/*.apk out/kuh-mobile.apk
+          cp android/app/build/outputs/apk/release/*.apk out/kuh-mobile.apk
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

@@ -290,11 +290,13 @@ fn cmd_quantize(args: &[String]) -> Result<(), String> {
     let dst = flag(args, "--out").ok_or("quantize needs --out FILE")?;
     let dt = flag(args, "--dtype").unwrap_or_else(|| "q8_0".to_string());
     if dt == "per" {
-        // Per-piece policy: tok_embeddings/lm_head stay f32, the rest quantize to --target (default q8_0).
+        // Per-piece policy: tensors whose name contains a --keep substring stay f32, the rest quantize to --target (default q8_0).
         let tdt = flag(args, "--target").unwrap_or_else(|| "q8_0".to_string());
         let target = DType::parse(&tdt).ok_or_else(|| format!("unknown target dtype: {tdt} (use f32, q8_0 or q4_0)"))?;
-        format::quantize_file_mixed(Path::new(&src), Path::new(&dst), target)?;
-        println!("quantized {src} -> {dst} (per-tensor policy: keep embed/lm_head in f32, rest {target:?})");
+        let keep_str = flag(args, "--keep").unwrap_or_else(|| "embed,lm_head".to_string());
+        let keep: Vec<&str> = keep_str.split(',').map(|s| s.trim()).collect();
+        format::quantize_file_mixed(Path::new(&src), Path::new(&dst), target, &keep)?;
+        println!("quantized {src} -> {dst} (per-tensor policy: keep [{}] in f32, rest {target:?})", keep_str);
         return Ok(());
     }
     let dtype = DType::parse(&dt).ok_or_else(|| format!("unknown dtype: {dt} (use f32, q8_0 or q4_0)"))?;

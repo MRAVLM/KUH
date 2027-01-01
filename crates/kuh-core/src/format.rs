@@ -183,12 +183,14 @@ pub fn quantize_file(src: &Path, dst: &Path, target: DType) -> Result<(), String
 
 /// Quantize like `quantize_file`, but also keep the embedding and LM head
 /// tensors in f32 (per-piece precision policy, cf. LookAtMyQuant/KQuant).
-pub fn quantize_file_mixed(src: &Path, dst: &Path, target: DType) -> Result<(), String> {
+/// Quantize like `quantize_file`, but keep tensors whose name contains any of
+/// `keep` substrings in f32 (per-piece precision policy, cf. LookAtMyQuant/KQuant).
+pub fn quantize_file_mixed(src: &Path, dst: &Path, target: DType, keep: &[&str]) -> Result<(), String> {
     let mf = load(src)?;
     let mut out = HashMap::new();
     for (name, t) in &mf.tensors {
-        let keep = t.shape.len() < 2 || name.contains("embed") || name.contains("lm_head");
-        let q = if keep { t.clone() } else { t.quantize(target) };
+        let keep_f32 = t.shape.len() < 2 || keep.iter().any(|k| !k.is_empty() && name.contains(k));
+        let q = if keep_f32 { t.clone() } else { t.quantize(target) };
         out.insert(name.clone(), q);
     }
     save(dst, &mf.config, &mf.tokenizer, &out)?;
