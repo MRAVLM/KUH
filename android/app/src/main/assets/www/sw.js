@@ -1,4 +1,4 @@
-const CACHE = 'kuh-v4';
+const CACHE = 'kuh-v6';
 const ASSETS = ['/mobile/index.html','/mobile/manifest.json','/mobile/wasm/kuh_wasm.js','/mobile/wasm/kuh_wasm_bg.wasm','/mobile/model.kuh'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS).catch(()=>{})));

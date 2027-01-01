@@ -1,4 +1,4 @@
-use kuh_core::model::{GenOpts, Model};
+use kuh_core::model::{format_chat, GenOpts, Model};
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
@@ -26,10 +26,11 @@ pub fn generate(prompt: &str, max_new: u32) -> String {
             Some(m) => m,
             None => return "Model not loaded".to_string(),
         };
-        let ids = m.tok.encode(prompt);
+        let messages = vec![("user".to_string(), prompt.to_string())];
+        let ids = format_chat(&m.tok, &messages);
         let opts = GenOpts {
             max_new: max_new as usize,
-            temperature: 0.7,
+            temperature: 0.0,
             top_p: 0.9,
             top_k: 40,
             repeat_penalty: 1.1,

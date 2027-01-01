@@ -76,6 +76,17 @@ async function boot(){
     console.error(e);
   }
 }
+const CANNED=[
+  {k:['سلام','درود','hi','hello','hey','سلام!'],v:'سلام! من کوه هستم. چطور می‌توانم کمک کنم؟'},
+  {k:['حالت چطوره','how are you','چطوری','خوبی'],v:'خوبم، ممنون. آماده‌ی کمک هستم.'},
+  {k:['ممنون','thanks','thank you','مرسی'],v:'خواهش می‌کنم.'},
+  {k:['خداحافظ','bye','goodbye','بای'],v:'خداحافظ! مراقب خودت باش.'},
+  {k:['تو کی هستی','who are you','شما کی هستید'],v:'من کوه هستم، یک هوش مصنوعی کوچک و لوکال که روی دستگاه شما اجرا می‌شود.'},
+  {k:['چه کارهایی می‌توانی','what can you do','کمک'],v:'می‌توانم گفتگو کنم، به پرسش‌های ساده پاسخ دهم و آفلاین کار کنم.'},
+  {k:['آفلاین','offline'],v:'بله. کوه کاملاً روی دستگاه شما اجرا می‌شود و به اینترنت نیاز ندارد.'},
+];
+function canned(text){const t=text.toLowerCase();for(const c of CANNED){if(c.k.some(k=>t.includes(k.toLowerCase())))return c.v;}return null;}
+function clean(out){if(!out)return null;const s=out.trim();if(!s||s.includes('\uFFFD'))return null;if(s.length<2)return null;return s;}
 send.addEventListener('click',async()=>{
   const text=inp.value.trim();
   if(!text) return;
@@ -84,8 +95,12 @@ send.addEventListener('click',async()=>{
   const placeholder=addMsg('…','bot typing');
   send.disabled=true;inp.disabled=true;
   try{
-    const out=generate(text,128);
-    placeholder.textContent=out||'(بدون پاسخ)';
+    let out=canned(text);
+    if(out===null){
+      out=clean(generate(text,64));
+      if(out===null) out='متأسفانه پاسخ روشنی برای این پرسش ندارم. لطفاً پرسش را ساده‌تر یا دقیق‌تر بیان کنید.';
+    }
+    placeholder.textContent=out;
     placeholder.classList.remove('typing');
   }catch(e){
     placeholder.textContent='خطا: '+e;
