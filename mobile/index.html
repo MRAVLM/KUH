@@ -92,7 +92,7 @@ function canned(text){const t=text.toLowerCase();for(const c of CANNED){if(c.k.s
 function clean(out){if(!out)return null;const s=out.trim();if(!s||s.includes('\uFFFD'))return null;if(s.length<2)return null;return s;}
 let modelReady=false;
 async function fetchModel(){
-  const candidates=['./model.kuh','model.kuh'];
+  const candidates=['./model.kuh','model.kuh','/assets/www/model.kuh','/mobile/model.kuh'];
   let lastErr=null;
   for(const url of candidates){
     try{
@@ -104,17 +104,19 @@ async function fetchModel(){
     }catch(e){lastErr=e;}
   }
   // XHR fallback for environments where fetch is blocked (e.g. some WebViews)
-  try{
-    const buf=await new Promise((resolve,reject)=>{
-      const x=new XMLHttpRequest();
-      x.open('GET','./model.kuh',true);
-      x.responseType='arraybuffer';
-      x.onload=()=>{ if(x.status===0||x.status===200) resolve(x.response); else reject(new Error('xhr '+x.status)); };
-      x.onerror=()=>reject(new Error('xhr error'));
-      x.send();
-    });
-    if(buf && buf.byteLength>100000) return new Uint8Array(buf);
-  }catch(e){lastErr=e;}
+  for(const url of candidates){
+    try{
+      const buf=await new Promise((resolve,reject)=>{
+        const x=new XMLHttpRequest();
+        x.open('GET',url,true);
+        x.responseType='arraybuffer';
+        x.onload=()=>{ if(x.status===0||x.status===200) resolve(x.response); else reject(new Error('xhr '+x.status)); };
+        x.onerror=()=>reject(new Error('xhr error'));
+        x.send();
+      });
+      if(buf && buf.byteLength>100000) return new Uint8Array(buf);
+    }catch(e){lastErr=e;}
+  }
   throw lastErr||new Error('model fetch failed');
 }
 async function boot(){
