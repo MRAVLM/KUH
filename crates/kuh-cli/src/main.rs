@@ -1,7 +1,7 @@
 //! KUH (کوه) command line interface.
 
 use kuh_core::format;
-use kuh_core::model::{format_chat, GenOpts, Model};
+use kuh_core::model::{format_chat, GenOpts, MemOpts, Model};
 use kuh_core::tensor::DType;
 use kuh_core::tokenizer;
 use kuh_server::{Agent, ChatMessage, ChatReq};
@@ -91,6 +91,41 @@ fn model_path(args: &[String]) -> PathBuf {
     flag(args, "--model").map(PathBuf::from).unwrap_or_else(default_model)
 }
 
+/// Low-RAM / SSD-offload flags shared by all model commands.
+/// `--low-ram` keeps experts on disk; `--fast` also keeps the first experts
+/// of each layer in RAM (`--hot N`) and uses a larger cache (`--cache N`).
+fn mem_opts(args: &[String]) -> MemOpts {
+    let mut o = MemOpts::default();
+    if has_flag(args, "--low-ram") {
+        o.low_ram = true;
+    }
+    if has_flag(args, "--fast") {
+        o.low_ram = true;
+        o.hot_experts = 2;
+        o.cache_tensors = 24;
+    }
+    if let Some(v) = flag(args, "--hot").and_then(|v| v.parse::<usize>().ok()) {
+        o.low_ram = true;
+        o.hot_experts = v;
+    }
+    if let Some(v) = flag(args, "--cache").and_then(|v| v.parse::<usize>().ok()) {
+        o.low_ram = true;
+        o.cache_tensors = v;
+    }
+    o
+}
+
+fn mode_desc(o: &MemOpts) -> String {
+    if o.low_ram {
+        format!(
+            "low-ram: experts on disk, {} hot experts/layer in RAM, cache {} tensors",
+            o.hot_experts, o.cache_tensors
+        )
+    } else {
+        "full: all weights in RAM".to_string()
+    }
+}
+
 fn help() {
     println!(
         r#"KUH (کوه) — local AI runtime
@@ -100,8 +135,14 @@ USAGE:
   kuh chat     [--model PATH] [--web] [--think] [--temperature 0.7] [--max-tokens 160]
   kuh generate [--model PATH] --prompt TEXT [--max-tokens 160] [--temperature 0.0]
   kuh info     [--model PATH]
-  kuh quantize --in model.kuh --out model-q4.kuh --dtype q4_0|q8_0|f32
-  kuh bench    [--model PATH] [--tokens 64]
+  kuh quantize --in model.kuh --out model-q4.kuh --dtype q4_0|q8_0|f32|per
+  kuh bench    [--model PATH] [--tokens 64] [--low-ram | --fast] [--hot N] [--cache N]
+
+Low-RAM mode (all model commands):
+  --low-ram           keep expert weights in the .kuh file on disk; read on demand
+  --fast              low-ram + keep 2 hot experts per layer in RAM, cache 24
+  --hot N             keep the first N experts of each layer in RAM
+  --cache N           number of expert tensors kept in the disk-read cache (default 8)
   kuh kb       "query" [--dir knowledge] [--max 3]
   kuh search   "query" [--max 5]
   kuh extract  FILE
@@ -121,7 +162,8 @@ Default model: models/kuh-tiny.kuh, then the q8_0 and q4_0 variants."#
 
 fn cmd_info(args: &[String]) -> Result<(), String> {
     let p = model_path(args);
-    let m = Model::load(&p)?;
+    let mo = mem_opts(args);
+    let m = Model::load_opts(&p, &mo)?;
     let st = m.stats();
     println!("model      : {}", p.display());
     println!("name       : {}", if st.name.is_empty() { "KUH" } else { &st.name });
@@ -134,12 +176,16 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
     println!("context    : {} tokens, window {} (local layers: {})", m.cfg.max_seq, m.cfg.window, m.cfg.layer_types.iter().filter(|t| *t == "local").count());
     println!("vocab      : {} tokens", m.tok.vocab_size());
     println!("load time  : {:.1} ms", m.load_ms);
+    println!("memory mode: {}", mode_desc(&mo));
+    if st.offload {
+        println!("disk reads : {} tensors, {:.2} MB", st.disk_reads, st.disk_bytes as f64 / 1e6);
+    }
     Ok(())
 }
 
 fn cmd_generate(args: &[String]) -> Result<(), String> {
     let p = model_path(args);
-    let mut m = Model::load(&p)?;
+    let mut m = Model::load_opts(&p, &mem_opts(args))?;
     let prompt = flag(args, "--prompt").ok_or("generate needs --prompt TEXT")?;
     let max_new: usize = flag(args, "--max-tokens").and_then(|v| v.parse().ok()).unwrap_or(160);
     let temperature: f32 = flag(args, "--temperature").and_then(|v| v.parse().ok()).unwrap_or(0.0);
@@ -165,7 +211,7 @@ fn cmd_generate(args: &[String]) -> Result<(), String> {
 
 fn cmd_chat(args: &[String]) -> Result<(), String> {
     let p = model_path(args);
-    let model = Model::load(&p)?;
+    let model = Model::load_opts(&p, &mem_opts(args))?;
     let web_default = has_flag(args, "--web");
     let think_default = has_flag(args, "--think");
     let mut kb = !has_flag(args, "--no-kb");
@@ -243,6 +289,14 @@ fn cmd_quantize(args: &[String]) -> Result<(), String> {
     let src = flag(args, "--in").ok_or("quantize needs --in FILE")?;
     let dst = flag(args, "--out").ok_or("quantize needs --out FILE")?;
     let dt = flag(args, "--dtype").unwrap_or_else(|| "q8_0".to_string());
+    if dt == "per" {
+        // Per-piece policy: tok_embeddings/lm_head stay f32, the rest quantize to --target (default q8_0).
+        let tdt = flag(args, "--target").unwrap_or_else(|| "q8_0".to_string());
+        let target = DType::parse(&tdt).ok_or_else(|| format!("unknown target dtype: {tdt} (use f32, q8_0 or q4_0)"))?;
+        format::quantize_file_mixed(Path::new(&src), Path::new(&dst), target)?;
+        println!("quantized {src} -> {dst} (per-tensor policy: keep embed/lm_head in f32, rest {target:?})");
+        return Ok(());
+    }
     let dtype = DType::parse(&dt).ok_or_else(|| format!("unknown dtype: {dt} (use f32, q8_0 or q4_0)"))?;
     format::quantize_file(Path::new(&src), Path::new(&dst), dtype)?;
     let a = std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
@@ -253,7 +307,8 @@ fn cmd_quantize(args: &[String]) -> Result<(), String> {
 
 fn cmd_bench(args: &[String]) -> Result<(), String> {
     let p = model_path(args);
-    let mut m = Model::load(&p)?;
+    let mo = mem_opts(args);
+    let mut m = Model::load_opts(&p, &mo)?;
     let n: usize = flag(args, "--tokens").and_then(|v| v.parse().ok()).unwrap_or(64);
     let ids = format_chat(&m.tok, &[("user".to_string(), "Hello".to_string())]);
     let opts = GenOpts { max_new: n, temperature: 0.0, top_p: 0.9, top_k: 40, repeat_penalty: 1.0, seed: 1, stop: vec![] };
@@ -266,9 +321,14 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     }
     let best = times.iter().cloned().fold(0.0f64, f64::max);
     let avg = times.iter().sum::<f64>() / times.len() as f64;
+    let st = m.stats();
     println!("model     : {}", p.display());
     println!("tokens    : {}", n);
+    println!("mode      : {}", mode_desc(&mo));
     println!("tok/s     : {:.2} avg, {:.2} best", avg, best);
+    if st.offload {
+        println!("disk      : {} reads, {:.2} MB (warmup + 3 runs)", st.disk_reads, st.disk_bytes as f64 / 1e6);
+    }
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status.lines() {
             if line.starts_with("VmHWM") || line.starts_with("VmRSS") {
@@ -296,7 +356,7 @@ fn main() {
             let p = model_path(rest);
             let host = flag(rest, "--host").unwrap_or_else(|| "127.0.0.1".to_string());
             let port: u16 = flag(rest, "--port").and_then(|v| v.parse().ok()).unwrap_or(8080);
-            kuh_server::serve(&p, &host, port, flag(rest, "--system"))
+            kuh_server::serve_opts(&p, &host, port, flag(rest, "--system"), &mem_opts(rest))
         }
         "info" => cmd_info(rest),
         "kb" => cmd_kb(rest),

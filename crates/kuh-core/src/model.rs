@@ -1,12 +1,15 @@
 //! KUH inference engine: hybrid attention (global + local sliding window) with
 //! mixture-of-experts feed-forward layers, RoPE, GQA, quantized KV cache.
 
-use crate::format;
+use crate::format::{self, TensorMeta};
 use crate::tensor::{quantize_vec_for_cache, DType, Tensor};
 use crate::tokenizer::{self, Tokenizer};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -92,6 +95,14 @@ impl Rng {
     }
 }
 
+struct LayerPlan {
+    wq: Arc<Tensor>,
+    wk: Arc<Tensor>,
+    wv: Arc<Tensor>,
+    wo: Arc<Tensor>,
+    router: Arc<Tensor>,
+}
+
 struct KvHead {
     k: Vec<i8>,
     v: Vec<i8>,
@@ -107,19 +118,127 @@ pub struct ModelStats {
     pub file_bytes: u64,
     pub quantized_tensors: usize,
     pub f32_tensors: usize,
+    /// True when expert tensors stay in the model file and are read on demand.
+    pub offload: bool,
+    pub hot_experts: usize,
+    pub cache_tensors: usize,
+    pub disk_reads: u64,
+    pub disk_bytes: u64,
+}
+
+/// Memory options for loading a model.
+///
+/// Default: every weight is loaded into RAM.
+/// `low_ram`: expert weights stay in the `.kuh` file on disk and are read
+/// per use through a small LRU cache; embeddings, attention, norms, routers
+/// and the output head stay in RAM. `hot_experts` keeps the first N experts of
+/// each layer resident too (a faster mode with slightly more RAM). Output is
+/// the same in every mode; only memory and speed change.
+#[derive(Clone, Debug)]
+pub struct MemOpts {
+    pub low_ram: bool,
+    pub hot_experts: usize,
+    pub cache_tensors: usize,
+}
+
+impl Default for MemOpts {
+    fn default() -> Self {
+        MemOpts { low_ram: false, hot_experts: 0, cache_tensors: 8 }
+    }
+}
+
+struct DiskStore {
+    file: File,
+    meta: HashMap<String, TensorMeta>,
+    cache: HashMap<String, Arc<Tensor>>,
+    order: VecDeque<String>,
+    cap: usize,
+    reads: u64,
+    bytes: u64,
+}
+
+impl DiskStore {
+    fn read(&mut self, name: &str) -> Result<Arc<Tensor>, String> {
+        if self.cap > 0 {
+            if let Some(t) = self.cache.get(name) {
+                let t = t.clone();
+                if let Some(i) = self.order.iter().position(|n| n == name) {
+                    self.order.remove(i);
+                }
+                self.order.push_back(name.to_string());
+                return Ok(t);
+            }
+        }
+        let m = self
+            .meta
+            .get(name)
+            .ok_or_else(|| format!("model is missing tensor `{name}`"))?
+            .clone();
+        let mut buf = vec![0u8; m.nbytes];
+        self.file
+            .read_exact_at(&mut buf, m.offset)
+            .map_err(|e| format!("read tensor {name}: {e}"))?;
+        let t = Arc::new(Tensor { shape: m.shape, dtype: m.dtype, data: buf });
+        self.reads += 1;
+        self.bytes += m.nbytes as u64;
+        if self.cap > 0 {
+            if self.order.len() >= self.cap {
+                if let Some(old) = self.order.pop_front() {
+                    self.cache.remove(&old);
+                }
+            }
+            self.order.push_back(name.to_string());
+            self.cache.insert(name.to_string(), t.clone());
+        }
+        Ok(t)
+    }
 }
 
 pub struct Model {
     pub cfg: Config,
     pub tok: Tokenizer,
-    w: HashMap<String, Tensor>,
+    w: HashMap<String, Arc<Tensor>>,
+    disk: Option<DiskStore>,
+    mem: MemOpts,
     attn_norms: Vec<Vec<f32>>,
     ffn_norms: Vec<Vec<f32>>,
     final_norm: Vec<f32>,
     rope_inv: Vec<f32>,
     kv: Vec<KvHead>,
+    layer_plans: Vec<LayerPlan>,
     file_bytes: u64,
+    total_params: u64,
+    quantized_tensors: usize,
+    f32_tensors: usize,
     pub load_ms: f64,
+}
+
+/// Expert index of a tensor name like `blk.0.experts.2.w1`, or None.
+fn expert_index(name: &str) -> Option<usize> {
+    let rest = name.strip_prefix("blk.")?;
+    let (_l, rest) = rest.split_once('.')?;
+    let rest = rest.strip_prefix("experts.")?;
+    let (e, _) = rest.split_once('.')?;
+    e.parse().ok()
+}
+
+fn required_names(cfg: &Config) -> Vec<String> {
+    let mut need = vec![
+        "tok_embeddings".to_string(),
+        "lm_head".to_string(),
+        "norm".to_string(),
+    ];
+    for l in 0..cfg.n_layers {
+        for s in ["attn_norm", "ffn_norm", "wq", "wk", "wv", "wo", "router"] {
+            need.push(format!("blk.{}.{}", l, s));
+        }
+        for e in 0..cfg.n_experts {
+            for s in ["w1", "w2", "w3"] {
+                need.push(format!("blk.{}.experts.{}.{}", l, e, s));
+            }
+        }
+    }
+    need
 }
 
 fn rmsnorm(x: &[f32], w: &[f32], eps: f32) -> Vec<f32> {
@@ -157,11 +276,49 @@ fn apply_rope(v: &mut [f32], pos: usize, inv: &[f32]) {
 
 impl Model {
     pub fn load(path: &Path) -> Result<Model, String> {
+        Model::load_opts(path, &MemOpts::default())
+    }
+
+    /// Load a model. With `opts.low_ram`, expert tensors stay in the `.kuh`
+    /// file and are read on demand; the other tensors stay in RAM.
+    pub fn load_opts(path: &Path, opts: &MemOpts) -> Result<Model, String> {
         let t0 = Instant::now();
-        let mf = format::load(path)?;
-        let mut m = Model::from_parts(mf.config, mf.tokenizer, mf.tensors)?;
-        let meta = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        m.file_bytes = meta;
+        let hdr = format::read_header(path)?;
+        let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let mut w: HashMap<String, Arc<Tensor>> = HashMap::new();
+        let mut disk_meta: HashMap<String, TensorMeta> = HashMap::new();
+        for m in hdr.tensors {
+            if m.offset + m.nbytes as u64 > len {
+                return Err(format!("tensor {}: data out of range", m.name));
+            }
+            // Experts above the hot count stay on disk; everything else is resident.
+            let on_disk = opts.low_ram
+                && expert_index(&m.name).map(|e| e >= opts.hot_experts).unwrap_or(false);
+            if on_disk {
+                disk_meta.insert(m.name.clone(), m);
+            } else {
+                let mut buf = vec![0u8; m.nbytes];
+                file.read_exact_at(&mut buf, m.offset)
+                    .map_err(|e| format!("read tensor {}: {e}", m.name))?;
+                w.insert(m.name, Arc::new(Tensor { shape: m.shape, dtype: m.dtype, data: buf }));
+            }
+        }
+        let disk = if opts.low_ram {
+            Some(DiskStore {
+                file,
+                meta: disk_meta,
+                cache: HashMap::new(),
+                order: VecDeque::new(),
+                cap: opts.cache_tensors,
+                reads: 0,
+                bytes: 0,
+            })
+        } else {
+            None
+        };
+        let mut m = Model::from_store(hdr.config, hdr.tokenizer, w, disk, opts.clone())?;
+        m.file_bytes = len;
         m.load_ms = t0.elapsed().as_secs_f64() * 1000.0;
         Ok(m)
     }
@@ -171,23 +328,21 @@ impl Model {
         tok: Tokenizer,
         w: HashMap<String, Tensor>,
     ) -> Result<Model, String> {
-        let mut need = vec![
-            "tok_embeddings".to_string(),
-            "lm_head".to_string(),
-            "norm".to_string(),
-        ];
-        for l in 0..cfg.n_layers {
-            for s in ["attn_norm", "ffn_norm", "wq", "wk", "wv", "wo", "router"] {
-                need.push(format!("blk.{}.{}", l, s));
-            }
-            for e in 0..cfg.n_experts {
-                for s in ["w1", "w2", "w3"] {
-                    need.push(format!("blk.{}.experts.{}.{}", l, e, s));
-                }
-            }
-        }
-        for n in &need {
-            if !w.contains_key(n) {
+        let w = w.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
+        Model::from_store(cfg, tok, w, None, MemOpts::default())
+    }
+
+    fn from_store(
+        cfg: Config,
+        tok: Tokenizer,
+        w: HashMap<String, Arc<Tensor>>,
+        disk: Option<DiskStore>,
+        mem: MemOpts,
+    ) -> Result<Model, String> {
+        for n in required_names(&cfg) {
+            let in_mem = w.contains_key(&n);
+            let on_disk = disk.as_ref().map(|d| d.meta.contains_key(&n)).unwrap_or(false);
+            if !in_mem && !on_disk {
                 return Err(format!("model is missing tensor `{n}`"));
             }
         }
@@ -214,18 +369,62 @@ impl Model {
                 vs: vec![0.0; cfg.max_seq],
             });
         }
-        Ok(Model {
+        let disk_params: u64 = disk
+            .as_ref()
+            .map(|d| d.meta.values().map(|m| m.shape.iter().product::<usize>() as u64).sum())
+            .unwrap_or(0);
+        let total_params = w.values().map(|t| t.numel() as u64).sum::<u64>() + disk_params;
+        let mut quantized_tensors = w.values().filter(|t| t.dtype != DType::F32).count();
+        let mut f32_tensors = w.values().filter(|t| t.dtype == DType::F32).count();
+        if let Some(d) = &disk {
+            quantized_tensors += d.meta.values().filter(|m| m.dtype != DType::F32).count();
+            f32_tensors += d.meta.values().filter(|m| m.dtype == DType::F32).count();
+        }
+        let mut model = Model {
             cfg,
             tok,
             w,
+            disk,
+            mem,
             attn_norms,
             ffn_norms,
             final_norm,
             rope_inv,
             kv,
+            layer_plans: Vec::new(),
             file_bytes: 0,
+            total_params,
+            quantized_tensors,
+            f32_tensors,
             load_ms: 0.0,
-        })
+        };
+        model.build_layer_plans();
+        Ok(model)
+    }
+
+    /// Pre-fetch the hot per-layer tensors once, so `forward_token` does not
+    /// build names or hit the map for every token.
+    fn build_layer_plans(&mut self) {
+        self.layer_plans = (0..self.cfg.n_layers).map(|l| {
+            LayerPlan {
+                wq: self.get(&format!("blk.{}.wq", l)),
+                wk: self.get(&format!("blk.{}.wk", l)),
+                wv: self.get(&format!("blk.{}.wv", l)),
+                wo: self.get(&format!("blk.{}.wo", l)),
+                router: self.get(&format!("blk.{}.router", l)),
+            }
+        }).collect();
+    }
+
+    /// Fetch a tensor by name: resident, then disk cache, then disk read.
+    fn get(&mut self, name: &str) -> Arc<Tensor> {
+        if let Some(t) = self.w.get(name) {
+            return t.clone();
+        }
+        match self.disk.as_mut().and_then(|d| d.read(name).ok()) {
+            Some(t) => t,
+            None => panic!("model is missing tensor `{name}`"),
+        }
     }
 
     pub fn reset(&mut self) {
@@ -233,7 +432,6 @@ impl Model {
     }
 
     pub fn stats(&self) -> ModelStats {
-        let total_params: u64 = self.w.values().map(|t| t.numel() as u64).sum();
         let dim = self.cfg.dim as u64;
         let hd = self.cfg.head_dim as u64;
         let nh = self.cfg.n_heads as u64;
@@ -243,15 +441,18 @@ impl Model {
         let k = self.cfg.top_k as u64;
         let per_layer = nh * hd * dim + 2 * nkv * hd * dim + dim * nh * hd + dim * e + k * 3 * f * dim + 2 * dim;
         let active_params = self.cfg.vocab_size as u64 * dim + dim + per_layer * self.cfg.n_layers as u64;
-        let quantized_tensors = self.w.values().filter(|t| t.dtype != DType::F32).count();
-        let f32_tensors = self.w.values().filter(|t| t.dtype == DType::F32).count();
         ModelStats {
             name: self.cfg.name.clone(),
-            total_params,
+            total_params: self.total_params,
             active_params,
             file_bytes: self.file_bytes,
-            quantized_tensors,
-            f32_tensors,
+            quantized_tensors: self.quantized_tensors,
+            f32_tensors: self.f32_tensors,
+            offload: self.mem.low_ram,
+            hot_experts: self.mem.hot_experts,
+            cache_tensors: self.mem.cache_tensors,
+            disk_reads: self.disk.as_ref().map(|d| d.reads).unwrap_or(0),
+            disk_bytes: self.disk.as_ref().map(|d| d.bytes).unwrap_or(0),
         }
     }
 
@@ -267,7 +468,9 @@ impl Model {
         let eps = self.cfg.norm_eps;
         let n_layers = self.cfg.n_layers;
 
-        let mut x = self.w["tok_embeddings"].row_f32(token as usize);
+        let emb = self.get("tok_embeddings");
+        let lm_head = self.get("lm_head");
+        let mut x = emb.row_f32(token as usize);
         let scale = 1.0 / (hd as f32).sqrt();
 
         for l in 0..n_layers {
@@ -275,11 +478,15 @@ impl Model {
             // ---- attention ----
             let h = rmsnorm(&x, &self.attn_norms[l], eps);
             let mut q = vec![0.0f32; nh * hd];
-            self.w[&format!("{}wq", p)].matvec(&h, &mut q);
+            let plan = &self.layer_plans[l];
+            let wq = plan.wq.clone();
+            wq.matvec(&h, &mut q);
             let mut k = vec![0.0f32; nkv * hd];
-            self.w[&format!("{}wk", p)].matvec(&h, &mut k);
+            let wk = plan.wk.clone();
+            wk.matvec(&h, &mut k);
             let mut v = vec![0.0f32; nkv * hd];
-            self.w[&format!("{}wv", p)].matvec(&h, &mut v);
+            let wv = plan.wv.clone();
+            wv.matvec(&h, &mut v);
             for hi in 0..nh {
                 apply_rope(&mut q[hi * hd..(hi + 1) * hd], pos, &self.rope_inv);
             }
@@ -308,36 +515,37 @@ impl Model {
                 0
             };
             let mut attn = vec![0.0f32; nh * hd];
+            let mut scores_buf: Vec<f32> = Vec::new();
             for hi in 0..nh {
                 let kh = hi / g;
                 let head = &self.kv[l * nkv + kh];
                 let qh = &q[hi * hd..(hi + 1) * hd];
-                let n = pos + 1 - start;
-                let mut scores = Vec::with_capacity(n);
+                scores_buf.clear();
                 for t in start..=pos {
                     let base = t * hd;
                     let mut dot = 0.0f32;
-                    for d in 0..hd {
-                        dot += qh[d] * head.k[base + d] as f32;
+                    for (d, k) in qh.iter().zip(head.k[base..base + hd].iter()) {
+                        dot += d * (*k as f32);
                     }
-                    scores.push(dot * head.ks[t] * scale);
+                    scores_buf.push(dot * head.ks[t] * scale);
                 }
-                softmax_inplace(&mut scores);
+                softmax_inplace(&mut scores_buf);
                 let out = &mut attn[hi * hd..(hi + 1) * hd];
                 for (i, t) in (start..=pos).enumerate() {
-                    let wgt = scores[i];
+                    let wgt = scores_buf[i];
                     if wgt == 0.0 {
                         continue;
                     }
                     let base = t * hd;
                     let vs = head.vs[t];
-                    for d in 0..hd {
-                        out[d] += wgt * head.v[base + d] as f32 * vs;
+                    for (d, v) in out.iter_mut().zip(head.v[base..base + hd].iter()) {
+                        *d += wgt * (*v as f32) * vs;
                     }
                 }
             }
             let mut ao = vec![0.0f32; dim];
-            self.w[&format!("{}wo", p)].matvec(&attn, &mut ao);
+            let wo = self.layer_plans[l].wo.clone();
+            wo.matvec(&attn, &mut ao);
             for i in 0..dim {
                 x[i] += ao[i];
             }
@@ -346,7 +554,8 @@ impl Model {
             let h2 = rmsnorm(&x, &self.ffn_norms[l], eps);
             let ne = self.cfg.n_experts;
             let mut rlog = vec![0.0f32; ne];
-            self.w[&format!("{}router", p)].matvec(&h2, &mut rlog);
+            let router = self.layer_plans[l].router.clone();
+            router.matvec(&h2, &mut rlog);
             softmax_inplace(&mut rlog);
             let mut order: Vec<usize> = (0..ne).collect();
             order.sort_by(|&a, &b| {
@@ -362,9 +571,11 @@ impl Model {
                 let wt = if tot > 0.0 { rlog[ex] / tot } else { 0.0 };
                 let ep = format!("{}experts.{}.", p, ex);
                 let mut gate = vec![0.0f32; ffn];
-                self.w[&format!("{}w1", ep)].matvec(&h2, &mut gate);
+                let w1 = self.get(&format!("{}w1", ep));
+                w1.matvec(&h2, &mut gate);
                 let mut up = vec![0.0f32; ffn];
-                self.w[&format!("{}w3", ep)].matvec(&h2, &mut up);
+                let w3 = self.get(&format!("{}w3", ep));
+                w3.matvec(&h2, &mut up);
                 let act: Vec<f32> = (0..ffn)
                     .map(|i| {
                         let s = 1.0 / (1.0 + (-gate[i]).exp());
@@ -372,7 +583,8 @@ impl Model {
                     })
                     .collect();
                 let mut ye = vec![0.0f32; dim];
-                self.w[&format!("{}w2", ep)].matvec(&act, &mut ye);
+                let w2 = self.get(&format!("{}w2", ep));
+                w2.matvec(&act, &mut ye);
                 for i in 0..dim {
                     moe[i] += wt * ye[i];
                 }
@@ -383,7 +595,7 @@ impl Model {
         }
         let hf = rmsnorm(&x, &self.final_norm, eps);
         let mut logits = vec![0.0f32; self.cfg.vocab_size];
-        self.w["lm_head"].matvec(&hf, &mut logits);
+        lm_head.matvec(&hf, &mut logits);
         logits
     }
 
@@ -547,4 +759,30 @@ pub fn format_chat(tok: &Tokenizer, messages: &[(String, String)]) -> Vec<u32> {
         ids.push(id);
     }
     ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offload_modes_match_full() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../models/kuh-tiny-q4_0.kuh");
+        let mut full = Model::load(&path).unwrap();
+        let low = MemOpts { low_ram: true, hot_experts: 0, cache_tensors: 0 };
+        let mut disk = Model::load_opts(&path, &low).unwrap();
+        let fast = MemOpts { low_ram: true, hot_experts: 2, cache_tensors: 24 };
+        let mut fastm = Model::load_opts(&path, &fast).unwrap();
+        let ids = format_chat(&full.tok, &[("user".to_string(), "What is 2 + 3?".to_string())]);
+        let opts = GenOpts { max_new: 16, temperature: 0.0, ..Default::default() };
+        let a = full.generate(&ids, &opts);
+        let b = disk.generate(&ids, &opts);
+        let c = fastm.generate(&ids, &opts);
+        assert_eq!(a.text, b.text);
+        assert_eq!(a.text, c.text);
+        let st = disk.stats();
+        assert!(st.offload && st.disk_reads > 0);
+        assert_eq!(st.total_params, full.stats().total_params);
+    }
 }

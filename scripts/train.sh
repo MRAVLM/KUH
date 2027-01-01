@@ -19,6 +19,11 @@ PYBIN=train/.venv/bin/python
   --merges 1500 --steps 1500 --batch 8 --seq 128 --lr 3e-3 --eval-every 250
 "$PYBIN" train/train.py --corpus data/seed.jsonl --out "$OUT" \
   --init-from "$OUT" --tokenizer-from "$OUT" --steps 1200 --batch 8 --seq 128 --lr 1.5e-3 --eval-every 200
+# Same recipe as the release continuation (run 4): learn the wider corpus, then settle.
+"$PYBIN" train/train.py --corpus data/seed.jsonl --out "$OUT" \
+  --init-from "$OUT" --tokenizer-from "$OUT" --steps 2000 --batch 8 --seq 128 --lr 1.3e-3 --eval-every 200 --val-rows 64
+"$PYBIN" train/train.py --corpus data/seed.jsonl --out "$OUT" \
+  --init-from "$OUT" --tokenizer-from "$OUT" --steps 1200 --batch 8 --seq 128 --lr 4e-4 --eval-every 200 --val-rows 64
 
 cargo build --release -p kuh-cli
 ./target/release/kuh quantize --in "$OUT" --out "${OUT%.kuh}-q8_0.kuh" --dtype q8_0

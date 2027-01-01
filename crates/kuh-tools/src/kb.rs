@@ -60,13 +60,14 @@ const EN_STOP: &[&str] = &[
     "what", "is", "the", "of", "in", "a", "an", "to", "and", "how", "many", "which", "who", "are",
     "does", "do", "on", "for", "was", "were", "when", "where", "did", "at", "that", "this", "it",
     "its", "be", "by", "with", "from", "as", "or", "can", "you", "i", "we", "they", "he", "she",
-    "there", "about", "tell", "me", "please", "s",
+    "there", "about", "tell", "me", "please", "s", "special", "planet", "body",
 ];
 
 const FA_STOP: &[&str] = &[
     "چیست", "کجاست", "کدام", "چند", "است", "هستند", "هست", "بود", "که", "چه", "را", "از", "در",
-    "به", "با", "برای", "این", "آن", "آیا", "یک", "های", "ها", "می", "هم", "تا", "بر", "و", "یا",
+    "به", "با", "برای", "این", "آن", "آیا", "های", "ها", "می", "هم", "تا", "بر", "و", "یا",
     "من", "تو", "او", "ما", "شما", "آنها", "خود", "هر", "همه", "لطفا", "بگو", "درباره",
+    "ویژگی", "دارد", "دارند", "زمانی", "چقدر", "چگونه", "کجا", "شود", "میشود",
 ];
 
 /// Convert a character to a normalized form for search comparison.
@@ -120,8 +121,24 @@ fn tokens(s: &str) -> Vec<String> {
     norm.split_whitespace().map(|t| t.to_string()).collect()
 }
 
+/// Light Persian stemming: drop ezafe "ی" after a vowel (دریای -> دریا).
+fn stem_token(t: &str) -> String {
+    let is_fa = t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+    if is_fa {
+        let chars: Vec<char> = t.chars().collect();
+        let n = chars.len();
+        if n >= 4 && chars[n - 2] == 'ا' && chars[n - 1] == 'ی' {
+            return chars[..n - 1].iter().collect();
+        }
+    }
+    t.to_string()
+}
+
 fn content_tokens(s: &str) -> Vec<String> {
-    tokens(s).into_iter().filter(|t| t.len() > 1 && !is_stop(t)).collect()
+    tokens(s).into_iter()
+        .filter(|t| t.len() > 1 && !is_stop(t))
+        .map(|t| stem_token(&t))
+        .collect()
 }
 
 fn detect_lang(query: &str) -> &'static str {
@@ -251,7 +268,11 @@ impl KnowledgeBase {
 
     /// BM25 search. `strong` says whether the top hit likely answers the question.
     pub fn search(&self, query: &str, max: usize) -> Vec<KbHit> {
-        let q = content_tokens(query);
+        let mut q = content_tokens(query);
+        if q.is_empty() {
+            // Query made only of stopwords (e.g. a translation of "one"): keep every token.
+            q = tokens(query).into_iter().map(|t| stem_token(&t)).collect();
+        }
         if q.is_empty() || self.entries.is_empty() {
             return vec![];
         }
@@ -346,5 +367,38 @@ mod tests {
         let kb = sample();
         let hits = kb.search("How do I bake a chocolate cake?", 3);
         assert!(hits.is_empty() || !is_strong(&hits[0]));
+    }
+
+    #[test]
+    fn persian_ezafe_matches_stem() {
+        let mut kb = KnowledgeBase::empty();
+        kb.insert(doc("caspian", "دریای خزر", "fa", "دریای خزر در شمال ایران است."));
+        kb.insert(doc("alborz", "البرز", "fa", "رشته‌کوه البرز در شمال ایران است."));
+        kb.finish();
+        let hits = kb.search("کدام دریا در شمال ایران است؟", 3);
+        assert_eq!(hits[0].id, "caspian");
+        assert!(is_strong(&hits[0]));
+    }
+
+    #[test]
+    fn stopword_only_translation_query_still_finds_doc() {
+        let mut kb = KnowledgeBase::empty();
+        kb.insert(doc("one", "ترجمه به انگلیسی: یک", "fa", "one"));
+        kb.insert(doc("please", "ترجمه به انگلیسی: لطفاً", "fa", "please"));
+        kb.finish();
+        let hits = kb.search("ترجمه به انگلیسی: یک", 3);
+        assert_eq!(hits[0].id, "one");
+        assert!(is_strong(&hits[0]));
+    }
+
+    #[test]
+    fn generic_question_words_are_ignored() {
+        let mut kb = KnowledgeBase::empty();
+        kb.insert(doc("mercury", "Mercury", "en", "Mercury is closest to the Sun."));
+        kb.insert(doc("gold", "Gold", "en", "Gold is a metal."));
+        kb.finish();
+        let hits = kb.search("What is special about the planet Mercury?", 3);
+        assert_eq!(hits[0].id, "mercury");
+        assert!(is_strong(&hits[0]));
     }
 }

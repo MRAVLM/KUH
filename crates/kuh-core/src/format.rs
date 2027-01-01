@@ -21,6 +21,63 @@ pub struct ModelFile {
     pub tensors: HashMap<String, Tensor>,
 }
 
+/// One entry of the tensor table. `offset` is absolute in the file.
+#[derive(Clone)]
+pub struct TensorMeta {
+    pub name: String,
+    pub shape: Vec<usize>,
+    pub dtype: DType,
+    pub offset: u64,
+    pub nbytes: usize,
+}
+
+pub struct Header {
+    pub config: Config,
+    pub tokenizer: Tokenizer,
+    pub tensors: Vec<TensorMeta>,
+}
+
+/// Read only the JSON header (config, tokenizer, tensor table) and do not load
+/// any weight bytes. Used by the low-RAM mode, which reads tensors on demand.
+pub fn read_header(path: &Path) -> Result<Header, String> {
+    use std::io::Read;
+    let mut f = fs::File::open(path).map_err(|e| format!("open {}: {}", path.display(), e))?;
+    let mut pre = [0u8; 8];
+    f.read_exact(&mut pre).map_err(|e| format!("read {}: {}", path.display(), e))?;
+    if &pre[0..4] != MAGIC {
+        return Err(format!("{} is not a KUH model (bad magic)", path.display()));
+    }
+    let hlen = u32::from_le_bytes([pre[4], pre[5], pre[6], pre[7]]) as usize;
+    if hlen > 64 * 1024 * 1024 {
+        return Err("KUH header too large".into());
+    }
+    let mut hb = vec![0u8; hlen];
+    f.read_exact(&mut hb).map_err(|e| format!("read {} header: {}", path.display(), e))?;
+    let header: Value =
+        serde_json::from_slice(&hb).map_err(|e| format!("bad KUH header JSON: {}", e))?;
+    let config: Config =
+        serde_json::from_value(header["config"].clone()).map_err(|e| format!("bad config: {}", e))?;
+    let tokenizer = Tokenizer::from_json(&header["tokenizer"])?;
+    let data_start = (8 + hlen) as u64;
+    let list = header["tensors"].as_array().ok_or("missing tensor table")?;
+    let mut tensors = Vec::with_capacity(list.len());
+    for t in list {
+        let name = t["name"].as_str().ok_or("tensor without name")?.to_string();
+        let shape: Vec<usize> = t["shape"]
+            .as_array()
+            .ok_or("tensor without shape")?
+            .iter()
+            .map(|x| x.as_u64().unwrap_or(0) as usize)
+            .collect();
+        let dtype = DType::parse(t["dtype"].as_str().unwrap_or(""))
+            .ok_or_else(|| format!("tensor {name}: unknown dtype"))?;
+        let rel = t["offset"].as_u64().unwrap_or(0);
+        let nbytes = t["nbytes"].as_u64().unwrap_or(0) as usize;
+        tensors.push(TensorMeta { name, shape, dtype, offset: data_start + rel, nbytes });
+    }
+    Ok(Header { config, tokenizer, tensors })
+}
+
 pub fn load(path: &Path) -> Result<ModelFile, String> {
     let bytes = fs::read(path).map_err(|e| format!("read {}: {}", path.display(), e))?;
     if bytes.len() < 8 || &bytes[0..4] != MAGIC {
@@ -118,6 +175,20 @@ pub fn quantize_file(src: &Path, dst: &Path, target: DType) -> Result<(), String
     for (name, t) in &mf.tensors {
         // Leave 1D tensors (norm weights) in f32: they are tiny.
         let q = if t.shape.len() >= 2 { t.quantize(target) } else { t.clone() };
+        out.insert(name.clone(), q);
+    }
+    save(dst, &mf.config, &mf.tokenizer, &out)?;
+    Ok(())
+}
+
+/// Quantize like `quantize_file`, but also keep the embedding and LM head
+/// tensors in f32 (per-piece precision policy, cf. LookAtMyQuant/KQuant).
+pub fn quantize_file_mixed(src: &Path, dst: &Path, target: DType) -> Result<(), String> {
+    let mf = load(src)?;
+    let mut out = HashMap::new();
+    for (name, t) in &mf.tensors {
+        let keep = t.shape.len() < 2 || name.contains("embed") || name.contains("lm_head");
+        let q = if keep { t.clone() } else { t.quantize(target) };
         out.insert(name.clone(), q);
     }
     save(dst, &mf.config, &mf.tokenizer, &out)?;

@@ -209,11 +209,12 @@ impl Tensor {
         assert_eq!(y.len(), rows, "matvec: output size mismatch");
         match self.dtype {
             DType::F32 => {
+                let row_elems = cols * 4;
                 for r in 0..rows {
-                    let base = r * cols * 4;
+                    let row = &self.data[r * row_elems..(r + 1) * row_elems];
                     let mut sum = 0.0f32;
-                    for c in 0..cols {
-                        sum += f32_at(&self.data, base + c * 4) * x[c];
+                    for (c, b) in x.iter().zip(row.chunks_exact(4)) {
+                        sum += f32_at(b, 0) * c;
                     }
                     y[r] = sum;
                 }
@@ -223,13 +224,12 @@ impl Tensor {
                 for r in 0..rows {
                     let row = &self.data[r * per_row..(r + 1) * per_row];
                     let mut sum = 0.0f32;
-                    for b in 0..cols / BLOCK {
-                        let scale = f32_at(row, b * 36);
-                        let q = &row[b * 36 + 4..b * 36 + 4 + BLOCK];
-                        let xb = &x[b * BLOCK..(b + 1) * BLOCK];
+                    for (b, block) in x.chunks(BLOCK).zip(row.chunks_exact(36)) {
+                        let scale = f32_at(block, 0);
+                        let q = &block[4..36];
                         let mut dot = 0.0f32;
-                        for k in 0..BLOCK {
-                            dot += xb[k] * (q[k] as i8) as f32;
+                        for (k, qv) in b.iter().zip(q.iter()) {
+                            dot += *k * (*qv as i8) as f32;
                         }
                         sum += scale * dot;
                     }
@@ -241,12 +241,11 @@ impl Tensor {
                 for r in 0..rows {
                     let row = &self.data[r * per_row..(r + 1) * per_row];
                     let mut sum = 0.0f32;
-                    for b in 0..cols / BLOCK {
-                        let scale = f32_at(row, b * 20);
-                        let q = &row[b * 20 + 4..b * 20 + 4 + BLOCK / 2];
-                        let xb = &x[b * BLOCK..(b + 1) * BLOCK];
+                    for (block, xb) in row.chunks_exact(20).zip(x.chunks(BLOCK)) {
+                        let scale = f32_at(block, 0);
+                        let q = &block[4..20];
                         let mut dot = 0.0f32;
-                        for k in 0..BLOCK / 2 {
+                        for k in 0..(BLOCK / 2) {
                             let byte = q[k];
                             let lo = ((byte & 0x0F) as i8) << 4 >> 4;
                             let hi = ((byte >> 4) as i8) << 4 >> 4;

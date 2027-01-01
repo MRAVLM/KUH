@@ -115,6 +115,7 @@ def main():
     ap.add_argument("--top-k", type=int, default=2)
     ap.add_argument("--window", type=int, default=32)
     ap.add_argument("--eval-every", type=int, default=100)
+    ap.add_argument("--val-rows", type=int, default=64, help="last rows held out from training for eval loss")
     ap.add_argument("--init-from", default=None, help="resume weights from a .kuh file (same cfg)")
     ap.add_argument("--tokenizer-from", default=None, help="reuse tokenizer from a .kuh/.json file")
     ap.add_argument("--grad-check", action="store_true")
@@ -184,11 +185,14 @@ def main():
 
     opt = M.Adam(weights, lr=args.lr)
     N = len(rows)
+    val_n = max(0, min(args.val_rows, N - 1))
+    train_n = N - val_n
+    print("split: %d train, %d held-out val" % (train_n, val_n))
     t0 = time.time()
     best = None
 
     for step in range(1, args.steps + 1):
-        batch_idx = rng.integers(0, N, size=args.batch)
+        batch_idx = rng.integers(0, train_n, size=args.batch)
         ids, tgt, msk = make_batch(rows, tok, batch_idx, args.seq, rng)
         logits, cache = M.forward(weights, cfg, ids)
         loss, dlogits = M.cross_entropy(logits, tgt, msk)
@@ -209,9 +213,12 @@ def main():
         if args.eval_every and step % args.eval_every == 0:
             # checkpoint before reporting so an interrupted run keeps progress
             save_kuh(args.out, cfg, tok, weights)
-            # quick held-out eval on the first 64 conversations (not trained in this step)
+            # quick eval on the held-out conversations (never sampled for training)
             ev = np.zeros(3)
-            eids, etgt, emsk = make_batch(rows, tok, np.arange(min(64, N)), args.seq, rng)
+            val_idx = np.arange(train_n, train_n + min(val_n, 64))
+            if len(val_idx) == 0:
+                val_idx = np.arange(min(64, N))
+            eids, etgt, emsk = make_batch(rows, tok, val_idx, args.seq, rng)
             elog, _ = M.forward(weights, cfg, eids)
             eloss, _ = M.cross_entropy(elog, etgt, emsk)
             print("  eval loss %.4f  (checkpoint saved)" % eloss, flush=True)

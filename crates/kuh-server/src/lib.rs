@@ -4,7 +4,7 @@
 mod agent;
 
 pub use agent::{Agent, ChatMessage, ChatReq, ChatRes, Source};
-use kuh_core::model::Model;
+use kuh_core::model::{MemOpts, Model};
 use kuh_tools::{docs, media};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -324,7 +324,18 @@ fn handle(agent: &Arc<Mutex<Agent>>, req: &Request) -> Response {
 }
 
 pub fn serve(model_path: &Path, host: &str, port: u16, system: Option<String>) -> Result<(), String> {
-    let model = Model::load(model_path)?;
+    serve_opts(model_path, host, port, system, &MemOpts::default())
+}
+
+/// Like `serve`, with explicit memory options (low-RAM disk offload).
+pub fn serve_opts(
+    model_path: &Path,
+    host: &str,
+    port: u16,
+    system: Option<String>,
+    mem: &MemOpts,
+) -> Result<(), String> {
+    let model = Model::load_opts(model_path, mem)?;
     let stats = model.stats();
     let cfg = model.cfg.clone();
     let agent = Arc::new(Mutex::new(Agent::new(model, system)));
@@ -345,6 +356,12 @@ pub fn serve(model_path: &Path, host: &str, port: u16, system: Option<String>) -
             a.model.load_ms
         }
     );
+    if stats.offload {
+        println!(
+            "memory mode: low-ram (experts on disk, {} hot experts/layer in RAM, cache {} tensors); output is the same as full mode",
+            stats.hot_experts, stats.cache_tensors
+        );
+    }
     for stream in listener.incoming() {
         match stream {
             Ok(mut s) => {
