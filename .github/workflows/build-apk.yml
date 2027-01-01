@@ -35,7 +35,7 @@ jobs:
         run: |
           cd android
           gradle assembleRelease \
-            -PRELEASE_KEYSTORE=app/release.keystore \
+            -PRELEASE_KEYSTORE=release.keystore \
             -PRELEASE_KEYSTORE_PASSWORD=kuhpass \
             -PRELEASE_KEY_ALIAS=kuh \
             -PRELEASE_KEY_PASSWORD=kuhpass
