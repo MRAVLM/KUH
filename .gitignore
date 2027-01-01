@@ -11,6 +11,7 @@ train/.venv/
 /data/*.jsonl
 
 # Local tools / large model files not shipped in git
+/tools/
 *.gguf
 *.ggml
 models/ggml-*.bin

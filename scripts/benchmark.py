@@ -8,14 +8,16 @@ Measures:
   4. offline knowledge base: retrieval over all fact questions, agent with KB on/off
   5. calculator correctness and HTTP endpoint latency
   6. file extraction tools
-  7. web search latency (network, one query)
-  8. Blood knowledge-base port (tests, binary size, query latency, parity)
-  9. Rattle calculator port (tests, proof, binary size, parity)
+  7. image OCR and speech (TTS + ASR) with local tesseract, whisper-cli, espeak-ng
+  8. web search latency (network, one query)
+  9. Blood knowledge-base port (tests, binary size, query latency, parity)
+ 10. Rattle calculator port (tests, proof, binary size, parity)
 
 Usage: python3 scripts/benchmark.py [--out docs/BENCHMARKS.md]
 Needs: built target/release/kuh, knowledge/kuh-facts.jsonl, numpy venv optional
-(uses sys.executable). Blood and Rattle toolchains are optional; if missing,
-those sections say "skipped".
+(uses sys.executable). Blood, Rattle and media tools are optional; if missing,
+those sections say "skipped". Local media tools can live in ./tools (see
+tools/env.sh): the script adds them to the server environment automatically.
 """
 import argparse
 import atexit
@@ -31,7 +33,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import wave
 import zipfile
+import zlib
+import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +55,32 @@ BLOOD_ENV["BLOOD_CC"] = CLANG
 BLOOD_ENV["LD_LIBRARY_PATH"] = "/tmp/clang/usr/lib/llvm-18/lib:/tmp/clang/usr/lib/x86_64-linux-gnu:" + os.environ.get("LD_LIBRARY_PATH", "")
 RATTLE_ENV = dict(os.environ)
 RATTLE_ENV["PATH"] = RATTLE_BIN + ":" + os.environ.get("PATH", "")
+
+# Local media tools (tesseract, espeak-ng, whisper-cli) in ./tools.
+SERVER_ENV = dict(os.environ)
+TOOLS = ROOT / "tools"
+TOOLS_ROOT = TOOLS / "root"
+if TOOLS_ROOT.exists():
+    _lib = str(TOOLS_ROOT / "usr/lib/x86_64-linux-gnu")
+    _lib += ":" + _lib + "/pulseaudio"
+    SERVER_ENV["LD_LIBRARY_PATH"] = _lib + (":" + SERVER_ENV["LD_LIBRARY_PATH"] if SERVER_ENV.get("LD_LIBRARY_PATH") else "")
+    SERVER_ENV["PATH"] = str(TOOLS / "bin") + ":" + str(TOOLS_ROOT / "usr/bin") + ":" + SERVER_ENV.get("PATH", "")
+    _tess = TOOLS_ROOT / "usr/bin/tesseract"
+    _espeak = TOOLS_ROOT / "usr/bin/espeak-ng"
+    _whisper = TOOLS / "bin/whisper-cli"
+    _wmodel = TOOLS / "models/ggml-tiny.en.bin"
+    if _tess.exists():
+        SERVER_ENV.setdefault("KUH_TESSERACT_BIN", str(_tess))
+        SERVER_ENV.setdefault("TESSDATA_PREFIX", str(TOOLS_ROOT / "usr/share/tesseract-ocr/5/tessdata"))
+    if _espeak.exists():
+        SERVER_ENV.setdefault("KUH_ESPEAK_BIN", str(_espeak))
+        SERVER_ENV.setdefault("ESPEAK_DATA_PATH", str(TOOLS_ROOT / "usr/lib/x86_64-linux-gnu/espeak-ng-data"))
+    if _whisper.exists():
+        SERVER_ENV.setdefault("KUH_WHISPER_BIN", str(_whisper))
+    if _wmodel.exists():
+        SERVER_ENV.setdefault("KUH_WHISPER_MODEL", str(_wmodel))
+for _k, _v in SERVER_ENV.items():
+    os.environ[_k] = _v
 
 
 def run(cmd, cwd=ROOT, env=None, timeout=300):
@@ -121,7 +152,7 @@ def section(title):
 # ------------------------------------------------------------------ start server
 server = subprocess.Popen(
     [KUH, "serve", "--model", "models/kuh-tiny.kuh", "--host", "127.0.0.1", "--port", str(PORT)],
-    cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    cwd=str(ROOT), env=SERVER_ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
 )
 t_start = time.perf_counter()
 server_ready = False
@@ -180,6 +211,45 @@ except Exception:
 w("- سیستم: %s، %s هسته، %d مگابایت رم، %s" % (platform.platform(), os.cpu_count(), mem_kb // 1024, cpu_model))
 w("- Rust: %s · Python: %s · numpy: %s" % (rustc_v.strip(), pyv.strip().replace("Python ", ""), npv))
 w("- مدل سرور: `models/kuh-tiny.kuh` · پایگاه دانش: %d سند" % len(factlib.kb_docs()))
+
+
+def tool_path(env_key, names):
+    v = os.environ.get(env_key, "").strip()
+    if v and Path(v).exists():
+        return v
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    return None
+
+
+tess_bin = tool_path("KUH_TESSERACT_BIN", ["tesseract"])
+whisper_bin = tool_path("KUH_WHISPER_BIN", ["whisper-cli", "whisper"])
+espeak_bin = tool_path("KUH_ESPEAK_BIN", ["espeak-ng", "espeak"])
+whisper_model = os.environ.get("KUH_WHISPER_MODEL", "models/ggml-base.bin")
+media_desc = []
+for label, binary, ver_cmd in [
+    ("tesseract", tess_bin, [tess_bin, "--version"] if tess_bin else None),
+    ("espeak-ng", espeak_bin, [espeak_bin, "--version"] if espeak_bin else None),
+    ("whisper-cli", whisper_bin, None),
+]:
+    if not binary:
+        media_desc.append("%s: ندارد" % label)
+        continue
+    ver = ""
+    if ver_cmd:
+        _, vo, ve, _ = run(ver_cmd)
+        first = (vo or ve).strip().splitlines()
+        ver = first[0].strip() if first else ""
+        if " Data at:" in ver:
+            ver = ver.split(" Data at:", 1)[0].strip()
+    if label == "whisper-cli" and not ver:
+        ver = "ساخته‌شده از کد منبع 1.7.6"
+    media_desc.append("%s: %s" % (label, ver if ver else "موجود"))
+if whisper_bin and Path(whisper_model).exists():
+    media_desc.append("مدل whisper: `%s` (%.0f مگابایت)" % (Path(whisper_model).name, Path(whisper_model).stat().st_size / 1e6))
+w("- ابزارهای محلی تصویر/صوت: %s" % " · ".join(media_desc))
 w("")
 w("| فایل | حجم (مگابایت) |")
 w("|---|---|")
@@ -376,12 +446,149 @@ for name in ["note.txt", "page.html", "data.json", "doc.docx", "book.pdf"]:
         msg = res.get("error", "") if isinstance(res, dict) else str(stc)
         w("| %s | %d بایت | %.2f ms | 0 | خطا: %s |" % (name, len(data), ms(dt), str(msg)[:60]))
 w("")
-tools_missing = [b for b in ["tesseract", "whisper-cli", "espeak-ng"] if not shutil.which(b)]
-w("- تصویر (OCR)، تبدیل گفتار به متن و خواندن پاسخ به این محیط نیاز به `tesseract`، `whisper-cli` و `espeak-ng` دارند: %s" % (
-    "هیچ‌کدام نصب نیست؛ اندازه‌گیری نشدند" if tools_missing else "نصب‌شده‌اند (آزمون این اجرا فقط استخراج متن را می‌سنجد)"))
+w("- تصویر (OCR) و صوت (ASR/TTS) در بخش ۷ اندازه‌گیری شده‌اند.")
+
+# ------------------------------------------------------------------ 7. image + speech
+section("۷. پردازش تصویر (OCR) و صوت (ASR/TTS) با ابزارهای محلی")
+w("ابزارها بیرون از مدل‌اند و در همین پوشه‌ی `tools/` نصب شده‌اند: `tesseract` (از بسته‌های رسمی Ubuntu استخراج‌شده)، `espeak-ng` (همان روش) و `whisper-cli` (از کد منبع whisper.cpp 1.7.6 ساخته‌شده) با مدل `ggml-tiny.en.bin`.")
+w("")
+
+
+def make_ocr_png(path, text="KUH LOCAL 2027"):
+    """Make a clean PNG with large text. Uses Pillow if present, else a 5x7 bitmap font."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        font = ImageFont.load_default(size=72)
+        img = Image.new("RGB", (1400, 220), "white")
+        ImageDraw.Draw(img).text((50, 60), text, fill="black", font=font)
+        img.save(path, format="PNG")
+        return
+    except Exception:
+        pass
+    glyphs = {
+        "K": "10001100101010011000101001001010001", "U": "10001100011000110001100011000101110",
+        "H": "10001100011000111111100011000110001", "L": "10000100001000010000100001000011111",
+        "O": "01110100011000110001100011000101110", "C": "01110100011000010000100001000101110",
+        "A": "01110100011000111111100011000110001", " ": "0" * 35,
+        "2": "01110100010000100010001000100011111", "0": "01110100011001110101110011000101110",
+        "7": "11111000010001000100010000100001000",
+    }
+    scale, gap, margin = 14, 2, 84
+    width = len(text) * (5 + gap) * scale + 2 * margin
+    height = 7 * scale + 2 * margin
+    grid = [[255] * width for _ in range(height)]
+    for i, ch in enumerate(text):
+        rows = glyphs[ch]
+        for y in range(7):
+            for x in range(5):
+                if rows[y * 5 + x] == "1":
+                    for dy in range(scale):
+                        for dx in range(scale):
+                            grid[margin + y * scale + dy][margin + i * (5 + gap) * scale + x * scale + dx] = 0
+    raw = b"".join(b"\x00" + bytes(row) for row in grid)
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    Path(path).write_bytes(png)
+
+
+ocr_text_expected = "KUH LOCAL 2027"
+ocr_png = tmpd / "ocr-test.png"
+make_ocr_png(ocr_png)
+w("### تصویر (OCR)")
+w("")
+if tess_bin:
+    ocr_text = ""
+    ocr_lat = []
+    for _ in range(3):
+        dt, stc, res = http("POST", "/api/extract?name=ocr-test.png", body=ocr_png.read_bytes(), timeout=120)
+        ocr_lat.append(dt)
+        if stc == 200 and isinstance(res, dict):
+            ocr_text = res.get("text", "")
+    got_ocr = ocr_text.split("[ocr]", 1)[1].strip() if "[ocr]" in ocr_text else ""
+    got_tokens = set(re.sub(r"[^a-z0-9]+", " ", got_ocr.lower()).split())
+    want_tokens = ocr_text_expected.lower().split()
+    ocr_hits = sum(1 for tok in want_tokens if tok in got_tokens)
+    _png = ocr_png.read_bytes()
+    _pw, _ph = struct.unpack(">II", _png[16:24])
+    w("- تصویر ساختگی %dx%d با متن «%s» از مسیر `/api/extract` (سه اجرا):" % (_pw, _ph, ocr_text_expected))
+    w("  - متن OCR: `%s`" % (got_ocr.replace("\n", " ") or "خالی"))
+    if got_ocr:
+        w("  - واژه‌های درست: **%d/%d**" % (ocr_hits, len(want_tokens)))
+    else:
+        w("  - نتیجه: خطا یا متن خالی")
+    s = stats(ocr_lat)
+    w("  - زمان کل (رمزگشایی تصویر + اجرای tesseract): میانگین %.0f میلی‌ثانیه، بیشینه %.0f" % (ms(s["avg"]), ms(s["max"])))
+else:
+    w("- رد شد: `tesseract` پیدا نشد.")
+w("")
+w("### صوت (TTS با espeak-ng و ASR با whisper-cli)")
+w("")
+tts_text = "Hello from KUH. This is a local speech test."
+wav_bytes = None
+if espeak_bin:
+    tts_lat = []
+    tts_status = 0
+    for _ in range(3):
+        dt, stc, res = http("POST", "/api/speak", {"text": tts_text, "lang": "en"}, timeout=60)
+        tts_lat.append(dt)
+        tts_status = stc
+        if stc == 200 and isinstance(res, (bytes, bytearray)):
+            wav_bytes = bytes(res)
+    if wav_bytes and wav_bytes[:4] == b"RIFF":
+        wav_path = tmpd / "tts.wav"
+        wav_path.write_bytes(wav_bytes)
+        with wave.open(str(wav_path), "rb") as wf:
+            rate = wf.getframerate()
+            frames = wf.getnframes()
+            channels = wf.getnchannels()
+            width = wf.getsampwidth()
+        s = stats(tts_lat)
+        w("- TTS (`/api/speak`، زبان انگلیسی، سه اجرا): فایل WAV معتبر، %d کیلوبایت، %d هرتز، %d کانال، %.1f ثانیه صدا" % (
+            len(wav_bytes) // 1024, rate, channels, frames / float(rate)))
+        w("  - زمان: میانگین %.0f میلی‌ثانیه، بیشینه %.0f" % (ms(s["avg"]), ms(s["max"])))
+    else:
+        w("- TTS (`/api/speak`): خطا یا خروجی WAV نامعتبر (کد %d)" % tts_status)
+else:
+    w("- TTS رد شد: `espeak-ng` پیدا نشد.")
+w("")
+if whisper_bin and Path(whisper_model).exists() and wav_bytes:
+    asr_text = ""
+    asr_lat = []
+    asr_status = 0
+    for _ in range(2):
+        dt, stc, res = http("POST", "/api/speech?name=tts.wav", body=wav_bytes, timeout=180)
+        asr_lat.append(dt)
+        asr_status = stc
+        if stc == 200 and isinstance(res, dict):
+            asr_text = res.get("text", "")
+    got_asr = asr_text.split("[transcript]", 1)[1].strip() if "[transcript]" in asr_text else asr_text.strip()
+    got_tokens = re.sub(r"[^a-z0-9]+", " ", got_asr.lower()).split()
+    want_tokens = [t for t in re.sub(r"[^a-z0-9]+", " ", tts_text.lower()).split()]
+    asr_hits = sum(1 for tok in want_tokens if tok in got_tokens)
+    w("- ASR (`/api/speech`، همان صدای ساخته‌شده با espeak-ng، دو اجرا):")
+    w("  - متن گفته‌شده: `%s`" % tts_text)
+    w("  - متن شنیده‌شده: `%s`" % (got_asr.replace("\n", " ") or "خالی"))
+    if asr_status == 200 and got_asr:
+        w("  - واژه‌های درست (تطابق سست): **%d/%d**" % (asr_hits, len(want_tokens)))
+    else:
+        w("  - نتیجه: خطا یا متن خالی (کد %d)" % asr_status)
+    s = stats(asr_lat)
+    w("  - زمان کل (اجرای whisper-cli): میانگین %.0f میلی‌ثانیه (%.2f ثانیه)، بیشینه %.0f" % (ms(s["avg"]), s["avg"], ms(s["max"])))
+else:
+    if not whisper_bin:
+        w("- ASR رد شد: `whisper-cli` پیدا نشد.")
+    elif not Path(whisper_model).exists():
+        w("- ASR رد شد: مدل whisper در `%s` پیدا نشد." % whisper_model)
+    else:
+        w("- ASR رد شد: خروجی TTS برای آزمون موجود نبود.")
+w("")
+w("- این آزمون‌ها فقط اتصال ابزارهای بیرونی را می‌سنجند: OCR روی یک تصویر ساختگی انگلیسی و صوت روی صدای ماشینی espeak-ng. مدل هیچ بینایی یا شنوایی ندارد؛ تصویر را نمی‌بیند و صدا را نمی‌فهمد. OCR فارسی و گفتار واقعی انسان آزمون نشده است.")
 
 # ------------------------------------------------------------------ 7. web search
-section("۷. جست‌وجوی وب (شبکه‌ی واقعی، یک پرسش)")
+section("۸. جست‌وجوی وب (شبکه‌ی واقعی، یک پرسش)")
 code, so, se, ws_t = run([KUH, "search", "Rust programming language", "--max", "3"], timeout=60)
 n_results = len(re.findall(r"^\[\d+\]", so, re.M))
 w("- دستور: `kuh search \"Rust programming language\" --max 3`")
@@ -389,7 +596,7 @@ w("- زمان: %.2f ثانیه · نتیجه: %s · تعداد نتیجه: %d" %
 w("- زمان جست‌وجو به شبکه و سایت‌ها وابسته است و در هر اجرا تغییر می‌کند. در این محیط DuckDuckGo گاهی چالش ربات می‌دهد و fallback بینگ RSS جواب می‌دهد.")
 
 # ------------------------------------------------------------------ 8. Blood
-section("۸. بخش Blood (پایگاه دانش) — نسخه‌ی ۰.۰.۳۰")
+section("۹. بخش Blood (پایگاه دانش) — نسخه‌ی ۰.۰.۳۰")
 blood_pkg = ROOT / "extensions/blood/kuh-kb"
 blood_bin = Path("/tmp/kuh-blood")
 if Path(BLOOD).exists():
@@ -437,7 +644,7 @@ else:
     w("- رد شد: فایل اجرایی Blood در `/tmp/kit/blood` پیدا نشد.")
 
 # ------------------------------------------------------------------ 9. Rattle
-section("۹. بخش Rattle (ماشین‌حساب) — نسخه‌ی 0.1.0-preview.4")
+section("۱۰. بخش Rattle (ماشین‌حساب) — نسخه‌ی 0.1.0-preview.4")
 rattle_pkg = ROOT / "extensions/rattle/kuh-calc"
 rattle_bin = rattle_pkg / "target/prove/bin/kuh_calc"
 if Path(RATTLE_BIN + "/rattle").exists():
@@ -474,12 +681,13 @@ else:
     w("- رد شد: فایل اجرایی Rattle در `/tmp/kit/rattle-x86_64-linux` پیدا نشد.")
 
 # ------------------------------------------------------------------ 10. summary
-section("۱۰. خلاصه و محدودیت‌ها")
+section("۱۱. خلاصه و محدودیت‌ها")
 w("- قوی‌ترین بخش‌ها: سرعت موتور کوانتیزه (Q8 و Q4 صدها توکن در ثانیه با حدود ۱۲ تا ۱۳ مگابایت حافظه)، جست‌وجوی پایگاه دانش (میلی‌ثانیه) و دقت پاسخ مستقیم از پایگاه دانش.")
 w("- زمان‌های میلی‌ثانیه‌ای به بار سیستم و شبکه حساس‌اند؛ در هر اجرا کمی تغییر می‌کنند.")
 w("- ضعیف‌ترین بخش: خود مدل ۲٫۲ میلیون پارامتری. دقت آن روی واقعیت‌های کوتاه در همین آزمون کوچک محدود است و دانش عمومی ندارد.")
 w("- پایگاه دانش یک راه‌حل بازیابی است، نه دانش آموزش‌دیده در وزن‌ها؛ فقط سندهای موجود را پیدا می‌کند.")
 w("- آزمون‌های Blood و Rattle فقط برای دو بخش آزمایشی‌اند و به هسته‌ی Rust وصل نیستند.")
+w("- OCR و صوت به ابزارهای بیرونی وابسته‌اند (tesseract، espeak-ng، whisper-cli) و با نمونه‌های ساختگی و کوچک سنجیده شدند؛ مدل خودش تصویر یا صدا را درک نمی‌کند.")
 w("- «آزمون کامل» به معنی آزمون استاندارد مدل‌های زبانی نیست: پیکره و پرسش‌ها ساختگی و کوچک‌اند، پیکره‌ی ارزیابی مستقل و بنچمارک فارسی/چندزبانه‌ی عمومی اجرا نشده است.")
 w("")
 
