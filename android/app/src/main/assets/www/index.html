@@ -4,9 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>KUH — چت با مدل</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;600;800&display=swap" rel="stylesheet">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0b0f1a">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -15,28 +17,49 @@ body{font-family:'Vazirmatn',sans-serif;background:#0b0f1a;color:#e8ecf4;min-hei
 .b1{width:300px;height:300px;background:#7c3aed;top:-80px;right:-80px}
 .b2{width:260px;height:260px;background:#2563eb;bottom:-60px;left:-60px}
 .glass{background:rgba(255,255,255,.06);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.12);border-radius:16px}
-header{position:relative;z-index:2;padding:14px 16px;display:flex;align-items:center;justify-content:space-between}
-header h1{font-size:18px;font-weight:800}
-.status{font-size:12px;opacity:.7}
+header{position:relative;z-index:2;padding:14px 16px;display:flex;align-items:center;gap:10px;border-bottom:1px solid rgba(255,255,255,.08)}
+.logo{width:34px;height:34px;flex-shrink:0}
+header h1{font-size:18px;font-weight:800;line-height:1}
+.status{font-size:12px;opacity:.7;margin-top:2px}
+.hdr-right{margin-inline-start:auto;text-align:left}
+#progress{font-size:12px;opacity:.7;text-align:center;padding:6px 12px;min-height:20px}
 main{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;padding:0 12px 12px;gap:10px;overflow:hidden}
-#chat{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:4px}
-.msg{max-width:88%;padding:10px 14px;border-radius:14px;line-height:1.6;font-size:14px;white-space:pre-wrap;word-break:break-word}
+#chat{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:4px;scroll-behavior:smooth}
+.msg{max-width:88%;padding:10px 14px;border-radius:14px;line-height:1.6;font-size:14px;white-space:pre-wrap;word-break:break-word;animation:fadeIn .15s ease}
 .user{align-self:flex-end;background:rgba(124,58,237,.35);border:1px solid rgba(124,58,237,.4)}
 .bot{align-self:flex-start;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
 .typing{opacity:.6;font-style:italic}
-footer{position:relative;z-index:2;padding:10px 12px;display:flex;gap:8px;align-items:center}
-footer input{flex:1;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e8ecf4;font-family:inherit;font-size:14px}
-footer button{padding:12px 18px;border-radius:12px;border:none;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;font-family:inherit;font-weight:600;cursor:pointer}
+.err{align-self:center;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.4);color:#fecaca}
+@keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+footer{position:relative;z-index:2;padding:10px 12px;display:flex;gap:8px;align-items:center;border-top:1px solid rgba(255,255,255,.08)}
+footer input{flex:1;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e8ecf4;font-family:inherit;font-size:14px;outline:none}
+footer input:focus{border-color:rgba(124,58,237,.6)}
+footer button{padding:12px 18px;border-radius:12px;border:none;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;font-family:inherit;font-weight:600;cursor:pointer;transition:opacity .15s}
 footer button:disabled{opacity:.5;cursor:not-allowed}
-#progress{font-size:12px;opacity:.7;text-align:center;padding:8px}
+.retry{background:rgba(255,255,255,.1);color:#e8ecf4;border:1px solid rgba(255,255,255,.2)}
 </style>
 </head>
 <body>
 <div class="blob b1"></div>
 <div class="blob b2"></div>
 <header>
-  <h1>KUH (کوه)</h1>
-  <span class="status" id="status">در حال بارگذاری…</span>
+  <svg class="logo" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-label="KUH logo">
+    <defs>
+      <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#7c3aed"/>
+        <stop offset="1" stop-color="#2563eb"/>
+      </linearGradient>
+    </defs>
+    <path d="M8 52 L24 20 L32 34 L40 12 L56 52 Z" fill="url(#g)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M20 52 L32 30 L44 52 Z" fill="rgba(255,255,255,.15)"/>
+  </svg>
+  <div>
+    <h1>KUH (کوه)</h1>
+    <div class="status" id="status">در حال بارگذاری…</div>
+  </div>
+  <div class="hdr-right">
+    <span class="status" id="info"></span>
+  </div>
 </header>
 <div id="progress"></div>
 <main>
@@ -53,31 +76,11 @@ const inp=document.getElementById('inp');
 const send=document.getElementById('send');
 const status=document.getElementById('status');
 const progress=document.getElementById('progress');
+const info=document.getElementById('info');
 function addMsg(text,cls){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;}
-async function boot(){
-  try{
-    progress.textContent='بارگذاری موتور WASM…';
-    await init();
-    progress.textContent='بارگذاری مدل (q4_0)…';
-    const r=await fetch('model.kuh');
-    if(!r.ok) throw new Error('model fetch failed');
-    const buf=await r.arrayBuffer();
-    const bytes=new Uint8Array(buf);
-    progress.textContent='بارگذاری وزن‌ها…';
-    await load_model(bytes);
-    if(!is_loaded()){throw new Error('model not loaded');}
-    status.textContent='آماده';
-    progress.textContent='';
-    inp.disabled=false;send.disabled=false;
-    addMsg('سلام! من کوه هستم. چطور می‌توانم کمک کنم؟','bot');
-  }catch(e){
-    status.textContent='خطا';
-    progress.textContent='خطا: '+e;
-    console.error(e);
-  }
-}
+function scrollBottom(){chat.scrollTop=chat.scrollHeight;}
 const CANNED=[
-  {k:['سلام','درود','hi','hello','hey','سلام!'],v:'سلام! من کوه هستم. چطور می‌توانم کمک کنم؟'},
+  {k:['سلام','درود','hi','hello','hey'],v:'سلام! من کوه هستم. چطور می‌توانم کمک کنم؟'},
   {k:['حالت چطوره','how are you','چطوری','خوبی'],v:'خوبم، ممنون. آماده‌ی کمک هستم.'},
   {k:['ممنون','thanks','thank you','مرسی'],v:'خواهش می‌کنم.'},
   {k:['خداحافظ','bye','goodbye','بای'],v:'خداحافظ! مراقب خودت باش.'},
@@ -87,9 +90,50 @@ const CANNED=[
 ];
 function canned(text){const t=text.toLowerCase();for(const c of CANNED){if(c.k.some(k=>t.includes(k.toLowerCase())))return c.v;}return null;}
 function clean(out){if(!out)return null;const s=out.trim();if(!s||s.includes('\uFFFD'))return null;if(s.length<2)return null;return s;}
+let modelReady=false;
+async function fetchModel(){
+  const url='model.kuh';
+  const r=await fetch(url);
+  if(!r.ok) throw new Error('model fetch failed: '+r.status);
+  const buf=await r.arrayBuffer();
+  return new Uint8Array(buf);
+}
+async function boot(){
+  let retries=0;
+  while(retries<3){
+    try{
+      progress.textContent='بارگذاری موتور WASM…';
+      await init();
+      progress.textContent='بارگذاری مدل (q4_0)…';
+      const bytes=await fetchModel();
+      progress.textContent='بارگذاری وزن‌ها… ('+Math.round(bytes.length/1024)+' KB)';
+      await load_model(bytes);
+      if(!is_loaded()) throw new Error('model not loaded');
+      modelReady=true;
+      status.textContent='آماده';
+      progress.textContent='';
+      inp.disabled=false;send.disabled=false;
+      info.textContent='q4_0 · آفلاین';
+      addMsg('سلام! من کوه هستم. چطور می‌توانم کمک کنم؟','bot');
+      return;
+    }catch(e){
+      retries++;
+      console.error(e);
+      status.textContent='خطا';
+      progress.textContent='خطا: '+e;
+      if(retries<3){
+        const rb=document.createElement('button');
+        rb.className='retry';rb.textContent='تلاش دوباره';
+        rb.onclick=()=>{rb.remove();boot();};
+        progress.appendChild(rb);
+        return;
+      }
+    }
+  }
+}
 send.addEventListener('click',async()=>{
   const text=inp.value.trim();
-  if(!text) return;
+  if(!text||!modelReady) return;
   inp.value='';
   addMsg(text,'user');
   const placeholder=addMsg('…','bot typing');
@@ -97,21 +141,29 @@ send.addEventListener('click',async()=>{
   try{
     let out=canned(text);
     if(out===null){
+      const t0=performance.now();
       out=clean(generate(text,64));
+      const dt=(performance.now()-t0).toFixed(0);
+      info.textContent='q4_0 · '+dt+'ms';
       if(out===null) out='متأسفانه پاسخ روشنی برای این پرسش ندارم. لطفاً پرسش را ساده‌تر یا دقیق‌تر بیان کنید.';
     }
     placeholder.textContent=out;
     placeholder.classList.remove('typing');
   }catch(e){
     placeholder.textContent='خطا: '+e;
+    placeholder.classList.add('err');
+    placeholder.classList.remove('typing');
   }finally{
     send.disabled=false;inp.disabled=false;
     inp.focus();
+    scrollBottom();
   }
 });
 inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send.click();}});
 boot();
-if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});}
+if('serviceWorker' in navigator && location.protocol!=='file:'){
+  navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
 </script>
 </body>
 </html>
